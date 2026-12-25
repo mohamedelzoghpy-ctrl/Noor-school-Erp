@@ -89,6 +89,9 @@ export default function Layout() {
               <span className="muted"> · {me?.role_name ?? "بلا دور"}</span>
             </div>
           </div>
+          <button className="btn btn-ghost" type="button" onClick={() => window.print()} title="طباعة">
+            🖨️ طباعة
+          </button>
           <button className="btn btn-ghost" type="button" onClick={() => void handleLogout()}>
             تسجيل الخروج
           </button>

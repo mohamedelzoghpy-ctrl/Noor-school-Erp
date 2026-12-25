@@ -645,8 +645,17 @@ textarea {
   .btn,
   .search-row,
   .form-grid,
-  .pagination {
+  .pagination,
+  .menu-toggle,
+  .backdrop,
+  .modal-backdrop {
     display: none !important;
+  }
+  .modal-card {
+    box-shadow: none;
+    border: none;
+    max-height: none;
+    overflow: visible;
   }
   .shell {
     display: block;
