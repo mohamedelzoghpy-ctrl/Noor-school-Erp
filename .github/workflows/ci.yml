@@ -61,3 +61,25 @@ jobs:
           npm run format:check
           npm run test
           npm run build
+
+  deploy-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production compose
+        run: |
+          cat > /tmp/prod.env <<'EOF'
+          POSTGRES_PASSWORD=ci-strong-password
+          JWT_SECRET=ci-strong-secret-value-that-is-long-enough
+          CORS_ORIGINS=https://school.example.com
+          PAYMENT_PROVIDER=stripe
+          PAYMENT_WEBHOOK_SECRET=whsec_ci
+          EOF
+          ENV_FILE=/tmp/prod.env docker compose -f docker-compose.prod.yml config -q
+      - name: Build production images
+        run: |
+          docker build -t school-erp-api:ci ./backend -f ./backend/Dockerfile.prod
+          docker build -t school-erp-web:ci ./frontend -f ./frontend/Dockerfile.prod
+      - name: Check nginx config
+        run: |
+          docker run --rm --add-host api:127.0.0.1             -v "$PWD/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro"             nginx:1.27-alpine nginx -t

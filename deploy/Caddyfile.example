@@ -1,0 +1,19 @@
+# مثال وكيل عكسي مع HTTPS تلقائي (Caddy 2) أمام حزمة الإنتاج.
+# 1) اجعل WEB_BIND=127.0.0.1 في .env حتى لا يُكشف nginx مباشرة.
+# 2) بدّل school.example.com بنطاقك وschool@example.com ببريدك.
+# 3) شغّل: caddy run --config Caddyfile
+
+school.example.com {
+    encode zstd gzip
+
+    reverse_proxy 127.0.0.1:80 {
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto https
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+}

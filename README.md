@@ -25,17 +25,45 @@ make up                   # بناء وتشغيل كل الخدمات
 
 عند تشغيل الخادم يُطبَّق الترحيل الأول تلقائيًا (`alembic upgrade head`).
 
-## الإنتاج
+## الإنتاج والنشر
 
 ```bash
 cp .env.example .env   # اضبط ENVIRONMENT=production وJWT_SECRET قويًا وCORS_ORIGINS صريحًا وPAYMENT_PROVIDER وPAYMENT_WEBHOOK_SECRET
-make -f Makefile up    # للتطوير فقط
+./scripts/deploy.sh    # فحص البيئة ← نسخة احتياطية ← بناء ← تشغيل ← انتظار الصحة
 ```
 
 - لا تستخدم `docker-compose.yml` في الإنتاج (فيه `--reload` وVite dev).
-- للإنتاج: `docker compose -f docker-compose.prod.yml up -d --build`.
-- الملف الإنتاجي يبني الواجهة (`npm run build`) ويخدمها بـ Nginx، ويمرّر `/api/` إلى الـ API.
+- للإنتاج بديلًا عن السكربت: `docker compose -f docker-compose.prod.yml up -d --build`. الترحيلات تُطبَّق تلقائيًا (`alembic upgrade head`) قبل إقلاع الـ API.
+- الخادم يستخدم صورة إنتاجية أخف (`backend/Dockerfile.prod`): تعتمد `requirements.txt` فقط، وتعمل بمستخدم غير جذر.
+- الواجهة تُبنى (`npm ci && npm run build`) وتُخدَم بـ Nginx مع ضغط gzip، وترويسات أمان، وتخزين مؤقت طويل للأصول، و`/healthz`، وحد رفع 12MB، ومهلة وكيل 120 ثانية. `docker-compose.prod.yml` يمرّر `/api/` إلى الـ API.
+- كل الخدمات لها `healthcheck` و`restart: unless-stopped` وسياسة سجلات (`json-file`، 10MB × 5 ملفات) و`no-new-privileges`. الـ API يفحص `/api/v1/health/live`، و`web` يفحص `/healthz`، و`worker` يتحقق من بقاء عملية `rq` (لأن صورة الخادم تحمل فحص الـ API). `deploy.sh` ينتظر صحة الخدمات ويفشل إن لم تصبح صحية.
+- متغيرات إضافية للحزمة: `ENV_FILE` (افتراضي `.env`)، `WEB_BIND` (اجعلها `127.0.0.1` خلف وكيل HTTPS)، `WEB_PORT` (افتراضي 80)، `API_WORKERS` (افتراضي 2).
 - `/docs` و`/redoc` و`/openapi.json` معطّلة تلقائيًا عند `ENVIRONMENT=production`.
+
+### HTTPS ووكيل عكسي
+
+- لا تُنشر الحزمة مباشرة على الإنترنت بدون HTTPS. ضع وكيلًا عكسيًا (Caddy أو Nginx أو Traefik) أمامها.
+- مثال Caddy جاهز مع HTTPS تلقائي: [`deploy/Caddyfile.example`](deploy/Caddyfile.example). اجعل `WEB_BIND=127.0.0.1` ثم شغّل Caddy على المنفذين 80/443.
+- أضف عنوان الوكيل إلى `TRUSTED_PROXIES` في `.env` (مثل `172.18.0.1`) حتى يقرأ الخادم `X-Forwarded-For` الحقيقي لتحديد معدل الدخول.
+
+### النسخ الاحتياطي والاستعادة
+
+- نسخة يدوية: `./scripts/backup_db.sh backup [file.sql.gz]` (أو `BACKUP_DIR=/var/backups/school-erp BACKUP_KEEP_DAYS=14 ./scripts/backup_db.sh backup`). يستخدم `pg_dump`/`psql` المحلي إن وُجدا، وإلا ينفّذ الأوامر داخل حاوية `db` عبر Compose تلقائيًا، ويتحقق من سلامة الملف (`gzip -t`) ويحذف الملف المؤقت عند الفشل. نفس السلوك للاستعادة.
+- نسخة من حاوية الإنتاج: `docker compose -f docker-compose.prod.yml exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' | gzip > backup.sql.gz`. سكربت `deploy.sh` يأخذ نسخة تلقائيًا قبل كل نشر.
+- استعادة: `./scripts/backup_db.sh restore backup.sql.gz` (يتحقق من سلامة الملف أولًا).
+- جدولة يومية عبر cron:
+  ```cron
+  30 2 * * * cd /opt/school-erp && BACKUP_DIR=/var/backups/school-erp BACKUP_KEEP_DAYS=14 ./scripts/backup_db.sh backup >> /var/log/school-erp-backup.log 2>&1
+  ```
+- جرّب الاستعادة دوريًا على قاعدة اختبارية، واحفظ النسخ خارج الخادم.
+
+### المراقبة والتشخيص
+
+- فحص الصحة: `GET /api/v1/health/live` (داخل الحاوية `http://localhost:8000`) و`GET /healthz` على Nginx. اربط مراقبًا خارجيًا (مثل UptimeRobot أو Healthchecks) بهما.
+- الحالة: `docker compose -f docker-compose.prod.yml ps` (يظهر صحة الخدمات في CI/deploy).
+- السجلات: `docker compose -f docker-compose.prod.yml logs -f api web worker` (تُقصّ تلقائيًا حسب سياسة السجلات).
+- الترقية: `git pull` ثم `./scripts/deploy.sh` (نسخة احتياطية ثم بناء ثم ترحيل ثم صحة). التراجع: `git checkout <commit سابق>` ثم `./scripts/deploy.sh` مع ملاحظة أن التراجع عن ترحيل قاعدة البيانات يحتاج استعادة النسخة الاحتياطية.
+- CI (`.github/workflows/ci.yml`) يشمل مهمة `deploy-config` تتحقق من صلاحية `docker-compose.prod.yml`، وتبني صورتي الإنتاج، وتفحص إعداد Nginx.
 
 ## أوامر شائعة
 
