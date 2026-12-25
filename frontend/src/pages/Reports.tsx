@@ -213,7 +213,7 @@ export default function Reports() {
           <p className="muted">لوحة الملخص، حضور الطلاب، الرسوم، ونتائج الفصول.</p>
         </div>
         <button className="btn" type="button" onClick={() => window.print()}>
-          طباعة / PDF
+          🖨️ طباعة / PDF
         </button>
       </div>
 
