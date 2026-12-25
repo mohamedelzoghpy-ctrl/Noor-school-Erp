@@ -29,6 +29,7 @@ export default function Layout() {
     { to: "/attendance", label: "الحضور", icon: "✅" },
     { to: "/grades", label: "الدرجات", icon: "📝" },
     { to: "/fees", label: "الرسوم", icon: "💰" },
+    { to: "/accounting", label: "المحاسبة والمصروفات", icon: "🧾", permission: "accounting.view" },
     { to: "/hr", label: "الموظفون والرواتب", icon: "👥", permission: "staff.view" },
     { to: "/transport", label: "النقل", icon: "🚌", permission: "transport.view" },
     { to: "/inventory", label: "المخزون", icon: "📦", permission: "inventory.view" },

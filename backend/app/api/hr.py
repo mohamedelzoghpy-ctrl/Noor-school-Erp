@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import calendar
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional
@@ -345,6 +346,7 @@ def _payroll_item_out(item: PayrollItem, member: Optional[Staff]) -> PayrollItem
         staff_name=member.full_name if member else None,
         employee_no=member.employee_no if member else None,
         base_salary=item.base_salary,
+        bonuses=item.bonuses,
         deductions=item.deductions,
         net=item.net,
         notes=item.notes,
@@ -446,22 +448,52 @@ def create_payroll_run(
             detail="لا يوجد موظفون نشطون لإعداد مسير الرواتب",
         )
 
+    absent_counts: Dict[int, int] = {}
+    if payload.apply_attendance:
+        year_num, month_num = (int(part) for part in payload.month.split("-"))
+        month_start = date(year_num, month_num, 1)
+        month_end = date(year_num, month_num, calendar.monthrange(year_num, month_num)[1])
+        active_ids = [member.id for member in staff_rows]
+        absent_counts = dict(
+            db.execute(
+                select(StaffAttendance.staff_id, func.count())
+                .where(
+                    StaffAttendance.school_id == user.school_id,
+                    StaffAttendance.status == "absent",
+                    StaffAttendance.attendance_date >= month_start,
+                    StaffAttendance.attendance_date <= month_end,
+                    StaffAttendance.staff_id.in_(active_ids),
+                )
+                .group_by(StaffAttendance.staff_id)
+            ).all()
+        )
+
     run = PayrollRun(school_id=user.school_id, month=payload.month, status="draft")
     db.add(run)
     db.flush()
     total = Decimal("0")
     for member in staff_rows:
         base = _money(member.base_salary or Decimal("0"))
+        absent_days = int(absent_counts.get(member.id, 0))
+        deductions = Decimal("0")
+        notes: Optional[str] = None
+        if absent_days > 0:
+            # خصم يوم الأجر = الراتب الأساسي / 30، مع عدم تجاوزه للراتب الأساسي.
+            deductions = min(_money(base * Decimal(absent_days) / Decimal("30")), base)
+            notes = f"خصم غياب {absent_days} يوم"
+        net = _money(base - deductions)
         db.add(
             PayrollItem(
                 run_id=run.id,
                 staff_id=member.id,
                 base_salary=base,
-                deductions=Decimal("0"),
-                net=base,
+                bonuses=Decimal("0"),
+                deductions=deductions,
+                net=net,
+                notes=notes,
             )
         )
-        total += base
+        total += net
     run.total_net = _money(total)
 
     record_audit(
@@ -503,19 +535,23 @@ def update_payroll_item(
 
     data = payload.model_dump(exclude_unset=True)
     base = data.get("base_salary", item.base_salary)
+    bonuses = data.get("bonuses", item.bonuses)
     deductions = data.get("deductions", item.deductions)
     if base is None:
         base = item.base_salary or Decimal("0")
+    if bonuses is None:
+        bonuses = item.bonuses or Decimal("0")
     if deductions is None:
         deductions = item.deductions or Decimal("0")
-    if deductions > base:
+    if deductions > base + bonuses:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="الخصومات لا يمكن أن تتجاوز الراتب الأساسي",
+            detail="الخصومات لا يمكن أن تتجاوز الراتب الأساسي مع المكافآت",
         )
     item.base_salary = _money(base)
+    item.bonuses = _money(bonuses)
     item.deductions = _money(deductions)
-    item.net = _money(base - deductions)
+    item.net = _money(base + bonuses - deductions)
     if "notes" in data:
         item.notes = data["notes"]
 

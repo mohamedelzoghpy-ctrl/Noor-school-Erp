@@ -84,6 +84,7 @@ class PayrollItemOut(BaseModel):
     staff_name: Optional[str] = None
     employee_no: Optional[str] = None
     base_salary: Decimal
+    bonuses: Decimal
     deductions: Decimal
     net: Decimal
     notes: Optional[str] = None
@@ -91,12 +92,14 @@ class PayrollItemOut(BaseModel):
 
 class PayrollItemUpdate(BaseModel):
     base_salary: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    bonuses: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     deductions: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=2)
     notes: Optional[str] = Field(default=None, max_length=255)
 
 
 class PayrollRunCreate(BaseModel):
     month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    apply_attendance: bool = True
 
 
 class PayrollRunSummary(BaseModel):

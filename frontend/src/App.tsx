@@ -4,6 +4,7 @@ import { AuthProvider } from "./auth/AuthContext";
 import { PasswordChangedOutlet, RequireAuth, RequirePermission } from "./auth/guards";
 import Layout from "./components/Layout";
 import Academic from "./pages/Academic";
+import Accounting from "./pages/Accounting";
 import AuditLogs from "./pages/AuditLogs";
 import Attendance from "./pages/Attendance";
 import ChangePassword from "./pages/ChangePassword";
@@ -83,6 +84,14 @@ export default function App() {
                 element={
                   <RequirePermission permission="fees.view">
                     <Fees />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="accounting"
+                element={
+                  <RequirePermission permission="accounting.view">
+                    <Accounting />
                   </RequirePermission>
                 }
               />

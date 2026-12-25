@@ -41,6 +41,7 @@ const QUICK_LINKS: { to: string; label: string; icon: string; permission?: strin
   { to: "/attendance", label: "الحضور", icon: "✅", permission: "attendance.view" },
   { to: "/grades", label: "الدرجات", icon: "📝", permission: "grades.view" },
   { to: "/fees", label: "الرسوم", icon: "💰", permission: "fees.view" },
+  { to: "/accounting", label: "المحاسبة والمصروفات", icon: "🧾", permission: "accounting.view" },
   { to: "/hr", label: "الموظفون والرواتب", icon: "👥", permission: "staff.view" },
   { to: "/transport", label: "النقل", icon: "🚌", permission: "transport.view" },
   { to: "/inventory", label: "المخزون", icon: "📦", permission: "inventory.view" },

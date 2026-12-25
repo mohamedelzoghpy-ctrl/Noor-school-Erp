@@ -268,3 +268,33 @@ class JournalLine(TimestampMixin, Base):
     credit: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=Decimal("0"))
 
     entry: Mapped[JournalEntry] = relationship(back_populates="lines")
+
+
+class Expense(TimestampMixin, Base):
+    """مصروف عام للمدرسة مع قيد محاسبي متوازن (مدين مصروفات / دائن صندوق)."""
+
+    __tablename__ = "expenses"
+    __table_args__ = (
+        Index("ix_expenses_school_date", "school_id", "expense_date"),
+        Index("ix_expenses_school_id", "school_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    school_id: Mapped[int] = mapped_column(
+        ForeignKey("schools.id", ondelete="CASCADE"), nullable=False
+    )
+    expense_date: Mapped[date] = mapped_column(Date, nullable=False)
+    category: Mapped[str] = mapped_column(String(60), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    payment_method: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="cash", server_default="cash"
+    )
+    beneficiary: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    reference: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    journal_entry_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("journal_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    created_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )

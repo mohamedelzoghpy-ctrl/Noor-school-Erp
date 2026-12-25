@@ -67,6 +67,7 @@ export default function Hr() {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
   });
   const [payrollDetails, setPayrollDetails] = useState(false);
+  const [applyAttendance, setApplyAttendance] = useState(true);
 
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -217,7 +218,7 @@ export default function Hr() {
     try {
       const created = await apiFetch<PayrollRunOut>("/hr/payroll-runs", {
         method: "POST",
-        body: JSON.stringify({ month: payrollMonth }),
+        body: JSON.stringify({ month: payrollMonth, apply_attendance: applyAttendance }),
       });
       setActiveRun(created);
       setPayrollDetails(true);
@@ -234,6 +235,7 @@ export default function Hr() {
     runId: number,
     itemId: number,
     base_salary: number,
+    bonuses: number,
     deductions: number,
   ) => {
     setBusy(true);
@@ -242,7 +244,7 @@ export default function Hr() {
     try {
       await apiFetch(`/hr/payroll-runs/${runId}/items/${itemId}`, {
         method: "PATCH",
-        body: JSON.stringify({ base_salary, deductions }),
+        body: JSON.stringify({ base_salary, bonuses, deductions }),
       });
       if (activeRun) await loadRun(activeRun.id);
       await loadRuns(runsPage);
@@ -544,6 +546,14 @@ export default function Hr() {
                 required
               />
             </label>
+            <label className="checkbox-field">
+              <input
+                type="checkbox"
+                checked={applyAttendance}
+                onChange={(event) => setApplyAttendance(event.target.checked)}
+              />
+              <span>خصم غياب الموظفين تلقائيًا</span>
+            </label>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit" disabled={busy}>
                 إنشاء مسير
@@ -631,9 +641,10 @@ export default function Hr() {
                 <tr>
                   <th>الموظف</th>
                   <th>الأساسي</th>
+                  <th>المكافآت</th>
                   <th>الخصومات</th>
                   <th>الصافي</th>
-                  <th></th>
+                  <th>ملاحظات</th>
                 </tr>
               </thead>
               <tbody>
@@ -658,12 +669,35 @@ export default function Hr() {
                               activeRun.id,
                               item.id,
                               Number(event.target.value),
+                              Number(item.bonuses),
                               Number(item.deductions),
                             )
                           }
                         />
                       ) : (
                         money(item.base_salary)
+                      )}
+                    </td>
+                    <td>
+                      {activeRun.status === "draft" && canManageStaff ? (
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          defaultValue={Number(item.bonuses)}
+                          style={{ width: 110 }}
+                          onBlur={(event) =>
+                            void editItem(
+                              activeRun.id,
+                              item.id,
+                              Number(item.base_salary),
+                              Number(event.target.value),
+                              Number(item.deductions),
+                            )
+                          }
+                        />
+                      ) : (
+                        money(item.bonuses)
                       )}
                     </td>
                     <td>
@@ -679,6 +713,7 @@ export default function Hr() {
                               activeRun.id,
                               item.id,
                               Number(item.base_salary),
+                              Number(item.bonuses),
                               Number(event.target.value),
                             )
                           }

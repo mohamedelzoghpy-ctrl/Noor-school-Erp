@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.models import (
     AcademicYear,
     Enrollment,
+    Expense,
     FeeItem,
     FeePlan,
     FeePlanItem,
@@ -36,6 +37,8 @@ from app.models import (
 )
 from app.schemas.common import Message
 from app.schemas.fees import (
+    ExpenseCreate,
+    ExpenseOut,
     FeeItemCreate,
     FeeItemOut,
     FeePlanCreate,
@@ -49,6 +52,10 @@ from app.schemas.fees import (
     JournalEntryCreate,
     JournalEntryOut,
     JournalLineOut,
+    LedgerOut,
+    LedgerRow,
+    TrialBalanceOut,
+    TrialBalanceRow,
     VoidInvoiceRequest,
     VoidInvoiceResponse,
 )
@@ -1275,3 +1282,224 @@ def bulk_invoices_from_plan(
                     errors.append({"student_id": student.id, "error": str(exc)})
 
     return {"created": created, "skipped": skipped, "errors": errors}
+
+
+# ================================================================ المصروفات
+EXPENSE_ACCOUNT = ("5100", "مصروفات تشغيلية")
+CASH_ACCOUNT = ("1000", "صندوق البنك")
+
+
+@router.post("/expenses", response_model=ExpenseOut, status_code=status.HTTP_201_CREATED)
+def create_expense(
+    payload: ExpenseCreate,
+    user: User = Depends(accounting_manage),
+    db: Session = Depends(get_db),
+) -> Expense:
+    """تسجيل مصروف عام مع قيد محاسبي متوازن (مدين مصروفات / دائن صندوق)."""
+    if payload.expense_date > school_today(db, user.school_id):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="لا يمكن تسجيل مصروف بتاريخ مستقبلي",
+        )
+    entry = JournalEntry(
+        school_id=user.school_id,
+        number=next_journal_number(db, user.school_id),
+        entry_date=payload.expense_date,
+        kind="expense",
+        memo=f"مصروف {payload.category}: {payload.description}"[:255],
+        lines=[
+            JournalLine(
+                account_code=EXPENSE_ACCOUNT[0],
+                account_name=EXPENSE_ACCOUNT[1],
+                debit=payload.amount,
+                credit=Decimal("0"),
+            ),
+            JournalLine(
+                account_code=CASH_ACCOUNT[0],
+                account_name=CASH_ACCOUNT[1],
+                debit=Decimal("0"),
+                credit=payload.amount,
+            ),
+        ],
+    )
+    db.add(entry)
+    db.flush()
+    _assert_balanced(entry)
+
+    expense = Expense(
+        school_id=user.school_id,
+        expense_date=payload.expense_date,
+        category=payload.category,
+        description=payload.description,
+        amount=payload.amount,
+        payment_method=payload.payment_method,
+        beneficiary=payload.beneficiary,
+        reference=payload.reference,
+        journal_entry_id=entry.id,
+        created_by=user.id,
+    )
+    db.add(expense)
+    db.flush()
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="create",
+        entity="expense",
+        entity_id=str(expense.id),
+        after={
+            "category": expense.category,
+            "amount": str(expense.amount),
+            "journal_entry_id": entry.id,
+        },
+    )
+    db.commit()
+    db.refresh(expense)
+    return expense
+
+
+@router.get("/expenses", response_model=List[ExpenseOut])
+def list_expenses(
+    response: Response,
+    from_date: Optional[date] = Query(default=None),
+    to_date: Optional[date] = Query(default=None),
+    category: Optional[str] = Query(default=None, max_length=60),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    user: User = Depends(accounting_view),
+    db: Session = Depends(get_db),
+) -> List[Expense]:
+    if from_date is not None and to_date is not None and to_date < from_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="تاريخ النهاية قبل تاريخ البداية",
+        )
+    query = select(Expense).where(Expense.school_id == user.school_id)
+    if from_date is not None:
+        query = query.where(Expense.expense_date >= from_date)
+    if to_date is not None:
+        query = query.where(Expense.expense_date <= to_date)
+    if category:
+        query = query.where(Expense.category == category)
+    rows, total = paginate_scalars(
+        db, query, page, page_size, Expense.expense_date.desc(), Expense.id.desc()
+    )
+    pagination_headers(response, total, page, page_size)
+    return rows
+
+
+# ================================================================ تقارير محاسبية
+def _check_date_range(from_date: Optional[date], to_date: Optional[date]) -> None:
+    if from_date is not None and to_date is not None and to_date < from_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="تاريخ النهاية قبل تاريخ البداية",
+        )
+
+
+@router.get("/accounting/trial-balance", response_model=TrialBalanceOut)
+def trial_balance(
+    from_date: Optional[date] = Query(default=None),
+    to_date: Optional[date] = Query(default=None),
+    user: User = Depends(accounting_view),
+    db: Session = Depends(get_db),
+) -> TrialBalanceOut:
+    """ميزان المراجعة: إجمالي المدين والدائن والرصيد لكل حساب."""
+    _check_date_range(from_date, to_date)
+    query = (
+        select(
+            JournalLine.account_code,
+            func.max(JournalLine.account_name),
+            func.coalesce(func.sum(JournalLine.debit), 0),
+            func.coalesce(func.sum(JournalLine.credit), 0),
+        )
+        .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+        .where(JournalEntry.school_id == user.school_id)
+        .group_by(JournalLine.account_code)
+        .order_by(JournalLine.account_code)
+    )
+    if from_date is not None:
+        query = query.where(JournalEntry.entry_date >= from_date)
+    if to_date is not None:
+        query = query.where(JournalEntry.entry_date <= to_date)
+
+    rows: List[TrialBalanceRow] = []
+    total_debit = Decimal("0")
+    total_credit = Decimal("0")
+    for code, name, debit, credit in db.execute(query).all():
+        debit_dec = _money(Decimal(str(debit)))
+        credit_dec = _money(Decimal(str(credit)))
+        total_debit += debit_dec
+        total_credit += credit_dec
+        rows.append(
+            TrialBalanceRow(
+                account_code=code,
+                account_name=name or code,
+                debit=debit_dec,
+                credit=credit_dec,
+                balance=_money(debit_dec - credit_dec),
+            )
+        )
+    return TrialBalanceOut(
+        from_date=from_date,
+        to_date=to_date,
+        rows=rows,
+        total_debit=_money(total_debit),
+        total_credit=_money(total_credit),
+    )
+
+
+@router.get("/accounting/ledger", response_model=LedgerOut)
+def account_ledger(
+    account_code: str = Query(min_length=1, max_length=30),
+    from_date: Optional[date] = Query(default=None),
+    to_date: Optional[date] = Query(default=None),
+    user: User = Depends(accounting_view),
+    db: Session = Depends(get_db),
+) -> LedgerOut:
+    """دفتر الأستاذ لحساب: الحركات بالترتيب مع الرصيد التراكمي."""
+    _check_date_range(from_date, to_date)
+    query = (
+        select(JournalLine, JournalEntry)
+        .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+        .where(
+            JournalEntry.school_id == user.school_id,
+            JournalLine.account_code == account_code,
+        )
+        .order_by(JournalEntry.entry_date, JournalEntry.id, JournalLine.id)
+    )
+    if from_date is not None:
+        query = query.where(JournalEntry.entry_date >= from_date)
+    if to_date is not None:
+        query = query.where(JournalEntry.entry_date <= to_date)
+
+    rows: List[LedgerRow] = []
+    running = Decimal("0")
+    total_debit = Decimal("0")
+    total_credit = Decimal("0")
+    for line, entry in db.execute(query).all():
+        debit_dec = _money(line.debit)
+        credit_dec = _money(line.credit)
+        running += debit_dec - credit_dec
+        total_debit += debit_dec
+        total_credit += credit_dec
+        rows.append(
+            LedgerRow(
+                entry_id=entry.id,
+                entry_number=entry.number,
+                entry_date=entry.entry_date,
+                kind=entry.kind,
+                memo=entry.memo,
+                debit=debit_dec,
+                credit=credit_dec,
+                balance=_money(running),
+            )
+        )
+    return LedgerOut(
+        account_code=account_code,
+        from_date=from_date,
+        to_date=to_date,
+        rows=rows,
+        total_debit=_money(total_debit),
+        total_credit=_money(total_credit),
+    )

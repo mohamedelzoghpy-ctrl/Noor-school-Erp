@@ -189,6 +189,67 @@ class JournalEntryCreate(BaseModel):
     lines: List[JournalLineIn] = Field(min_length=2, max_length=200)
 
 
+class ExpenseCreate(BaseModel):
+    expense_date: date
+    category: str = Field(min_length=2, max_length=60)
+    description: str = Field(min_length=2, max_length=255)
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    payment_method: Literal["cash", "bank"] = "cash"
+    beneficiary: Optional[str] = Field(default=None, max_length=150)
+    reference: Optional[str] = Field(default=None, max_length=80)
+
+
+class ExpenseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    expense_date: date
+    category: str
+    description: str
+    amount: Decimal
+    payment_method: str
+    beneficiary: Optional[str] = None
+    reference: Optional[str] = None
+    journal_entry_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+
+
+class TrialBalanceRow(BaseModel):
+    account_code: str
+    account_name: str
+    debit: Decimal
+    credit: Decimal
+    balance: Decimal
+
+
+class TrialBalanceOut(BaseModel):
+    from_date: Optional[date] = None
+    to_date: Optional[date] = None
+    rows: List[TrialBalanceRow] = Field(default_factory=list)
+    total_debit: Decimal
+    total_credit: Decimal
+
+
+class LedgerRow(BaseModel):
+    entry_id: int
+    entry_number: str
+    entry_date: date
+    kind: str
+    memo: Optional[str] = None
+    debit: Decimal
+    credit: Decimal
+    balance: Decimal
+
+
+class LedgerOut(BaseModel):
+    account_code: str
+    from_date: Optional[date] = None
+    to_date: Optional[date] = None
+    rows: List[LedgerRow] = Field(default_factory=list)
+    total_debit: Decimal
+    total_credit: Decimal
+
+
 class JournalEntryOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

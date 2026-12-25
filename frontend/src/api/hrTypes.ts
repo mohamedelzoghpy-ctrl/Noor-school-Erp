@@ -32,6 +32,7 @@ export type PayrollItemOut = {
   staff_name: string | null;
   employee_no: string | null;
   base_salary: number;
+  bonuses: number;
   deductions: number;
   net: number;
   notes: string | null;

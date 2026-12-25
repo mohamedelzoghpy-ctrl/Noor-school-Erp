@@ -66,6 +66,7 @@ make test          # اختبارات الخادم + بناء الواجهة
 | `0012_payments` | جدول `payments` لدفعات البوابة (مزود mock/webhook): school_id, invoice_id, amount, currency, provider, provider_ref, status, checkout_url, created_at, completed_at, created_by |
 | `0013_token_version` | عمود `users.token_version` لإبطال رموز الوصول فور تسجيل الخروج/تغيير كلمة المرور/إيقاف الحساب |
 | `0014_perf_indexes_wave2` | فهارس أداء للموجة 2: `journal_entries(school_id, entry_date)`, `invoices(school_id, academic_year_id, status)`, `invoices(school_id, student_id)`, `installments(invoice_id, seq)`, `term_results(term_id, student_id)`, `grades(assessment_id, student_id)`, `inventory_movements(item_id, id)`, `transport_assignments(school_id, route_id)` |
+| `0015_expenses_payroll_bonuses` | جدول `expenses` للمصروفات العامة (مع قيد محاسبي متوازن) + عمود `payroll_items.bonuses` للمكافآت |
 
 ## المصادقة والصلاحيات
 

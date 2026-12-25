@@ -11,6 +11,7 @@ from app.models.core import (
     User,
 )
 from app.models.fees import (
+    Expense,
     FeeItem,
     FeePlan,
     FeePlanItem,
@@ -48,6 +49,7 @@ __all__ = [
     "TimetableSlot",
     "AcademicYear",
     "AuditLog",
+    "Expense",
     "FeeItem",
     "FeePlan",
     "FeePlanItem",
