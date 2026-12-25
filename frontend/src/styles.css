@@ -718,6 +718,108 @@ textarea {
   font-size: 14px;
 }
 
+/* ------------------------------------------------ القائمة على الشاشات الصغيرة */
+.menu-toggle {
+  display: none;
+  position: fixed;
+  top: 12px;
+  inset-inline-start: 12px;
+  z-index: 1001;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 20px;
+  align-items: center;
+  justify-content: center;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.4);
+  z-index: 999;
+}
+
+@media (max-width: 768px) {
+  .menu-toggle {
+    display: inline-flex;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    inset-inline-start: 0;
+    z-index: 1000;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    width: 260px;
+  }
+
+  html[dir="rtl"] .sidebar {
+    transform: translateX(100%);
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .content {
+    margin-inline-start: 0;
+  }
+
+  .topbar {
+    padding: 12px 16px;
+    padding-inline-start: 60px;
+    flex-wrap: wrap;
+  }
+
+  .page {
+    padding: 16px;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .stat-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .table-card {
+    overflow-x: auto;
+  }
+
+  .page-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .modal-card {
+    width: 95%;
+    max-height: 90vh;
+  }
+
+  .welcome-banner {
+    flex-direction: column;
+    text-align: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .stat-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .auth-card {
+    padding: 24px 18px;
+  }
+
+  .topbar .user-chip strong {
+    font-size: 14px;
+  }
+}
+
 /* ------------------------------------------------ بطاقات الأيقونات */
 .icon-card {
   display: flex;

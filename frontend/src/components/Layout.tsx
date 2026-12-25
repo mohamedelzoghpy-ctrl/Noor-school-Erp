@@ -9,9 +9,12 @@ type NavItem = {
   permission?: string;
 };
 
+import { useState } from "react";
+
 export default function Layout() {
   const { me, logout, can } = useAuth();
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const handleLogout = async () => {
     await logout();
@@ -46,7 +49,16 @@ export default function Layout() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      <button
+        className="menu-toggle btn"
+        type="button"
+        onClick={() => setMenuOpen((v) => !v)}
+        aria-label="القائمة"
+      >
+        {menuOpen ? "✕" : "☰"}
+      </button>
+      {menuOpen && <div className="backdrop" onClick={() => setMenuOpen(false)} />}
+      <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
         <div className="brand">
           <span className="brand-logo">🎓</span>
           <div className="brand-text">
@@ -56,7 +68,12 @@ export default function Layout() {
         </div>
         <nav className="nav">
           {visible.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.to === "/"}>
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.to === "/"}
+              onClick={() => setMenuOpen(false)}
+            >
               <span>{item.icon}</span>
               <span>{item.label}</span>
             </NavLink>

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import type { AcademicYear, GradeLevel, Section, Subject, Term } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import AttachmentsPanel from "../components/AttachmentsPanel";
 
 const EMPTY_YEAR = { name: "", start_date: "", end_date: "", is_active: false };
 const EMPTY_LEVEL = { name: "", seq: "1" };
@@ -13,12 +14,14 @@ const EMPTY_TERM = { name: "", seq: "1", start_date: "", end_date: "" };
 export default function Academic() {
   const { can } = useAuth();
   const canManage = can("academic.manage");
+  const canViewAttachments = can("attachments.view");
 
   const [years, setYears] = useState<AcademicYear[]>([]);
   const [levels, setLevels] = useState<GradeLevel[]>([]);
   const [sections, setSections] = useState<Section[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [attachmentsTarget, setAttachmentsTarget] = useState<{ type: string; id: number; name: string } | null>(null);
 
   const [yearForm, setYearForm] = useState(EMPTY_YEAR);
   const [levelForm, setLevelForm] = useState(EMPTY_LEVEL);
@@ -524,6 +527,7 @@ export default function Academic() {
                 <th>الصف</th>
                 <th>السنة</th>
                 <th>السعة</th>
+                {canViewAttachments && <th />}
                 {canManage && <th />}
               </tr>
             </thead>
@@ -535,6 +539,23 @@ export default function Academic() {
                     <td>{levelName(section.grade_level_id)}</td>
                     <td>{yearName(section.academic_year_id)}</td>
                     <td>{section.capacity ?? "—"}</td>
+                    {canViewAttachments && (
+                      <td>
+                        <button
+                          className="btn btn-small"
+                          type="button"
+                          onClick={() =>
+                            setAttachmentsTarget({
+                              type: "section",
+                              id: section.id,
+                              name: section.name,
+                            })
+                          }
+                        >
+                          مرفقات
+                        </button>
+                      </td>
+                    )}
                     {canManage && (
                       <td>
                         <button
@@ -550,7 +571,7 @@ export default function Academic() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={canManage ? 5 : 4} className="empty-cell">
+                  <td colSpan={4 + (canViewAttachments ? 1 : 0) + (canManage ? 1 : 0)} className="empty-cell">
                     لا توجد أقسام
                   </td>
                 </tr>
@@ -631,6 +652,7 @@ export default function Academic() {
                 <th>حصص</th>
                 <th>الدرجة العظمى</th>
                 <th>النجاح</th>
+                {canViewAttachments && <th />}
                 {canManage && <th />}
               </tr>
             </thead>
@@ -643,6 +665,23 @@ export default function Academic() {
                     <td>{subject.weekly_periods}</td>
                     <td>{subject.max_mark}</td>
                     <td>{subject.pass_mark}</td>
+                    {canViewAttachments && (
+                      <td>
+                        <button
+                          className="btn btn-small"
+                          type="button"
+                          onClick={() =>
+                            setAttachmentsTarget({
+                              type: "subject",
+                              id: subject.id,
+                              name: subject.name,
+                            })
+                          }
+                        >
+                          مرفقات
+                        </button>
+                      </td>
+                    )}
                     {canManage && (
                       <td>
                         <button
@@ -658,7 +697,7 @@ export default function Academic() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={canManage ? 6 : 5} className="empty-cell">
+                  <td colSpan={5 + (canViewAttachments ? 1 : 0) + (canManage ? 1 : 0)} className="empty-cell">
                     لا توجد مواد
                   </td>
                 </tr>
@@ -667,6 +706,20 @@ export default function Academic() {
           </table>
         </div>
       </section>
+
+      {attachmentsTarget && (
+        <div className="modal-backdrop" onClick={() => setAttachmentsTarget(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="page-head">
+              <h3 style={{ margin: 0 }}>مرفقات: {attachmentsTarget.name}</h3>
+              <button className="btn" type="button" onClick={() => setAttachmentsTarget(null)}>
+                إغلاق
+              </button>
+            </div>
+            <AttachmentsPanel entityType={attachmentsTarget.type} entityId={attachmentsTarget.id} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

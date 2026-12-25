@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete as sa_delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -97,7 +97,6 @@ def set_role_permissions(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الدور غير موجود")
     perms = {p.code: p for p in db.scalars(select(Permission)).all()}
     # clear existing
-    from sqlalchemy import delete as sa_delete
     db.execute(sa_delete(RolePermission).where(RolePermission.role_id == role_id))
     for code in payload:
         p = perms.get(code)

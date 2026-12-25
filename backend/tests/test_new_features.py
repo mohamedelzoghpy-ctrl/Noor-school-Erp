@@ -154,3 +154,46 @@ def test_payment_webhook_completes(client: TestClient) -> None:
     inv2 = client.get(f"/api/v1/invoices/{inv['id']}", headers=headers)
     assert inv2.status_code == 200
     assert inv2.json()["status"] == "paid"
+
+
+def test_role_permissions_protection(client: TestClient) -> None:
+    headers = _headers(client)
+    from tests.helpers import create_user, login, bearer
+
+    create_user(client, headers, "teacher", "teacher1")
+    tok = login(client, "teacher1", "User@12345", "NOOR")
+    theaders = bearer(tok["access_token"])
+
+    roles = client.get("/api/v1/users/roles", headers=headers).json()
+    role_id = roles[0]["id"]
+
+    assert client.get("/api/v1/users/permissions", headers=theaders).status_code == 403
+    assert client.get(f"/api/v1/users/roles/{role_id}/permissions", headers=theaders).status_code == 403
+    assert client.put(
+        f"/api/v1/users/roles/{role_id}/permissions", headers=theaders, json=["students.view"]
+    ).status_code == 403
+
+
+def test_role_permissions_save_and_reload(client: TestClient) -> None:
+    headers = _headers(client)
+    roles = client.get("/api/v1/users/roles", headers=headers).json()
+    role_id = next(r["id"] for r in roles if r["code"] == "registrar")
+
+    chosen = ["students.view", "grades.view"]
+    put = client.put(f"/api/v1/users/roles/{role_id}/permissions", headers=headers, json=chosen)
+    assert put.status_code == 200
+
+    got = client.get(f"/api/v1/users/roles/{role_id}/permissions", headers=headers)
+    assert got.status_code == 200
+    assert sorted(got.json()) == sorted(chosen)
+
+    got2 = client.get(f"/api/v1/users/roles/{role_id}/permissions", headers=headers)
+    assert sorted(got2.json()) == sorted(chosen)
+
+
+def test_role_permissions_unknown_role(client: TestClient) -> None:
+    headers = _headers(client)
+    assert client.get("/api/v1/users/roles/999999/permissions", headers=headers).status_code == 404
+    assert client.put(
+        "/api/v1/users/roles/999999/permissions", headers=headers, json=["students.view"]
+    ).status_code == 404
