@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import io
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -23,6 +27,7 @@ from app.models import (
     InvoiceLine,
     JournalEntry,
     JournalLine,
+    School,
     Section,
     Student,
     Term,
@@ -46,6 +51,43 @@ from app.schemas.fees import (
 )
 from app.schemas.common import Message
 from app.services.audit import record_audit
+
+try:
+    import arabic_reshaper
+    from bidi.algorithm import get_display
+    from fpdf import FPDF
+except Exception:  # pragma: no cover
+    arabic_reshaper = None
+    get_display = None
+    FPDF = None
+
+_FONT_PATH = Path(__file__).resolve().parents[1] / "assets" / "NotoSansArabic-Regular.ttf"
+
+
+def _ar(text: object) -> str:
+    s = "" if text is None else str(text)
+    if not s or arabic_reshaper is None or get_display is None:
+        return s
+    try:
+        return str(get_display(arabic_reshaper.reshape(s)))
+    except Exception:
+        return s
+
+
+def _pdf_base(title: str):
+    if FPDF is None:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="مكتبة PDF غير متاحة")
+    if not _FONT_PATH.exists():
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="خط PDF غير موجود")
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.add_font("Noto", "", str(_FONT_PATH))
+    pdf.set_font("Noto", size=16)
+    pdf.cell(0, 10, _ar(title), ln=True, align="C")
+    pdf.ln(2)
+    pdf.set_font("Noto", size=11)
+    return pdf
 
 router = APIRouter(tags=["fees"])
 
@@ -573,6 +615,71 @@ def get_invoice(
     return _to_out(invoice)
 
 
+@router.get("/invoices/{invoice_id}/pdf", response_model=None)
+def invoice_pdf(
+    invoice_id: int,
+    user: User = Depends(fees_view),
+    db: Session = Depends(get_db),
+):
+    invoice = _get_invoice(db, user.school_id, invoice_id)
+    db.refresh(invoice)
+    student = db.get(Student, invoice.student_id)
+    school = db.get(School, user.school_id)
+    total = _invoice_total(invoice.lines)
+    paid = _paid_total(invoice)
+
+    pdf = _pdf_base(_ar("فاتورة"))
+    pdf.cell(0, 8, _ar(school.name if school else ""), ln=True, align="C")
+    pdf.ln(2)
+    pdf.cell(0, 8, _ar(f"رقم الفاتورة: {invoice.number}"), ln=True, align="R")
+    pdf.cell(0, 8, _ar(f"الطالب: {student.full_name if student else ''} ({student.student_no if student else ''})"), ln=True, align="R")
+    pdf.cell(0, 8, _ar(f"تاريخ الصرف: {invoice.issue_date}   استحقاق: {invoice.due_date}"), ln=True, align="R")
+    pdf.cell(0, 8, _ar(f"الحالة: {invoice.status}"), ln=True, align="R")
+    pdf.ln(4)
+
+    # جدول السطور
+    pdf.set_font("Noto", size=10)
+    pdf.cell(90, 8, _ar("الوصف"), border=1, align="R")
+    pdf.cell(20, 8, _ar("الكمية"), border=1, align="C")
+    pdf.cell(30, 8, _ar("سعر الوحدة"), border=1, align="C")
+    pdf.cell(30, 8, _ar("الإجمالي"), border=1, align="C")
+    pdf.ln()
+    for line in invoice.lines:
+        line_total = _money(line.quantity * line.unit_price)
+        pdf.cell(90, 8, _ar(line.description or ""), border=1, align="R")
+        pdf.cell(20, 8, _ar(str(line.quantity)), border=1, align="C")
+        pdf.cell(30, 8, _ar(str(line.unit_price)), border=1, align="C")
+        pdf.cell(30, 8, _ar(str(line_total)), border=1, align="C")
+        pdf.ln()
+    pdf.ln(2)
+    pdf.set_font("Noto", size=11)
+    pdf.cell(0, 8, _ar(f"الإجمالي: {total}"), ln=True, align="R")
+    pdf.cell(0, 8, _ar(f"المدفوع: {paid}"), ln=True, align="R")
+    pdf.cell(0, 8, _ar(f"المتبقي: {_money(total - paid)}"), ln=True, align="R")
+
+    if invoice.installments:
+        pdf.ln(2)
+        pdf.cell(0, 8, _ar("الأقساط:"), ln=True, align="R")
+        pdf.set_font("Noto", size=10)
+        for item in invoice.installments:
+            pdf.cell(
+                0,
+                7,
+                _ar(f"{item.seq}. {item.due_date} — {item.amount} (مدفوع {item.paid_amount})"),
+                ln=True,
+                align="R",
+            )
+
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="invoice-{invoice.number}.pdf"'},
+    )
+
+
 @router.post("/invoices/{invoice_id}/pay", response_model=InvoiceOut)
 def pay_invoice(
     invoice_id: int,
@@ -864,3 +971,94 @@ def list_journal_entries(
         )
     entries = list(db.scalars(query.order_by(JournalEntry.id)).all())
     return [_journal_out(entry) for entry in entries]
+
+
+# ================================================================ إنشاء فواتير جماعيًا من خطة رسوم
+@router.post("/invoices/bulk-from-plan")
+def bulk_invoices_from_plan(
+    academic_year_id: int = Query(...),
+    term_id: int = Query(...),
+    fee_plan_id: int = Query(...),
+    section_id: Optional[int] = Query(default=None),
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> dict:
+    _get_year(db, user.school_id, academic_year_id)
+    _get_term(db, user.school_id, term_id)
+    plan = db.get(FeePlan, fee_plan_id)
+    if plan is None or plan.school_id != user.school_id or plan.academic_year_id != academic_year_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="خطة الرسوم غير موجودة")
+    plan_items = db.scalars(select(FeePlanItem).where(FeePlanItem.plan_id == plan.id)).all()
+    if not plan_items:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الخطة لا تحتوي بنودًا")
+
+    q = select(Enrollment, Student).join(Student, Student.id == Enrollment.student_id).where(
+        Enrollment.school_id == user.school_id,
+        Enrollment.academic_year_id == academic_year_id,
+        Enrollment.status == "active",
+        Student.deleted_at.is_(None),
+    )
+    if section_id is not None:
+        q = q.where(Enrollment.section_id == section_id)
+    enrollments = list(db.execute(q.order_by(Student.full_name, Student.id)).all())
+    created = 0
+    skipped = 0
+    errors: list[dict] = []
+    issue_date = date.today()
+    for enrollment, student in enrollments:
+        existing = db.scalar(
+            select(Invoice.id).where(
+                Invoice.school_id == user.school_id,
+                Invoice.student_id == student.id,
+                Invoice.academic_year_id == academic_year_id,
+                Invoice.term_id == term_id,
+            )
+        )
+        if existing:
+            skipped += 1
+            continue
+        try:
+            payload_lines = []
+            for pi in plan_items:
+                fi = db.get(FeeItem, pi.fee_item_id)
+                if fi is None or not fi.is_active:
+                    continue
+                payload_lines.append(
+                    {"fee_item_id": fi.id, "description": fi.name, "quantity": pi.quantity, "unit_price": fi.amount}
+                )
+            if not payload_lines:
+                skipped += 1
+                continue
+            invoice = Invoice(
+                school_id=user.school_id,
+                student_id=student.id,
+                enrollment_id=enrollment.id,
+                academic_year_id=academic_year_id,
+                term_id=term_id,
+                number=_next_invoice_number(db, user.school_id, academic_year_id, term_id),
+                issue_date=issue_date,
+                due_date=issue_date,
+                status="issued",
+            )
+            db.add(invoice)
+            db.flush()
+            for line in payload_lines:
+                invoice.lines.append(
+                    InvoiceLine(
+                        fee_item_id=line["fee_item_id"],
+                        description=line["description"],
+                        quantity=line["quantity"],
+                        unit_price=line["unit_price"],
+                    )
+                )
+            total = _invoice_total(invoice.lines)
+            if total <= 0:
+                db.rollback()
+                errors.append({"student_id": student.id, "error": "إجمالي غير صالح"})
+                continue
+            db.commit()
+            created += 1
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            errors.append({"student_id": student.id, "error": str(exc)})
+    return {"created": created, "skipped": skipped, "errors": errors}

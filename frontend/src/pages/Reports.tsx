@@ -131,6 +131,23 @@ export default function Reports() {
     URL.revokeObjectURL(url);
   };
 
+  const downloadExport = async (path: string, fallbackName: string) => {
+    const response = await fetch(`/api/v1${path}`, {
+      headers: { Authorization: `Bearer ${localStorage.getItem("school_erp_access") ?? ""}` },
+    });
+    if (!response.ok) {
+      setError("تعذر تنزيل الملف");
+      return;
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = fallbackName;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -310,8 +327,37 @@ export default function Reports() {
                 type="button"
                 onClick={() => void downloadCsv(`/reports/results/export?term_id=${termId}`, `results-${termId}.csv`)}
               >
-                تنزيل النتائج CSV
-              </button>
+                              تنزيل النتائج CSV
+            </button>
+            )}
+            {yearId && (
+              <>
+                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/fees/excel?academic_year_id=${yearId}`, `fees-${yearId}.xlsx`)}>
+                  Excel رسوم
+                </button>
+                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/fees/pdf?academic_year_id=${yearId}`, `fees-${yearId}.pdf`)}>
+                  PDF رسوم
+                </button>
+                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/attendance/excel?from_date=${fromDate}&to_date=${toDate}`, `attendance-${fromDate}-${toDate}.xlsx`)}>
+                  Excel حضور
+                </button>
+                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/attendance/pdf?from_date=${fromDate}&to_date=${toDate}`, `attendance-${fromDate}-${toDate}.pdf`)}>
+                  PDF حضور
+                </button>
+              </>
+            )}
+            {termId && (
+              <>
+                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/results/excel?term_id=${termId}`, `results-${termId}.xlsx`)}>
+                  Excel نتائج
+                </button>
+                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/results/pdf?term_id=${termId}`, `results-${termId}.pdf`)}>
+                  PDF نتائج
+                </button>
+                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/report-card/pdf?student_id=1&term_id=${termId}`, `report-card-${termId}.pdf`)}>
+                  PDF بطاقة تقرير (تجريبي)
+                </button>
+              </>
             )}
           </div>
         </div>

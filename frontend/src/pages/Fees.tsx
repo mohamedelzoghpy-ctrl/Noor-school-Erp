@@ -317,6 +317,25 @@ export default function Fees() {
     }
   };
 
+  const downloadFile = async (url: string, filename: string) => {
+    try {
+      const access = localStorage.getItem("school_erp_access");
+      const res = await fetch(url, { headers: access ? { Authorization: `Bearer ${access}` } : {} });
+      if (!res.ok) throw new Error("تعذر تنزيل الملف");
+      const blob = await res.blob();
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = u;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(u);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تنزيل الملف");
+    }
+  };
+
   const invoiceDetail = async (invoiceId: number) => {
     try {
       const detail = await apiFetch<Invoice>(`/invoices/${invoiceId}`);
@@ -582,6 +601,9 @@ export default function Fees() {
                       <div className="form-actions">
                         <button type="button" className="btn btn-small" onClick={() => void invoiceDetail(invoice.id)}>
                           تفاصيل
+                        </button>
+                        <button type="button" className="btn btn-small" onClick={() => void downloadFile(`/api/v1/invoices/${invoice.id}/pdf`, `invoice-${invoice.number}.pdf`)}>
+                          PDF
                         </button>
                         {canManageAccounting && invoice.status !== "paid" && invoice.status !== "voided" && (
                           <button type="button" className="btn btn-small btn-primary" disabled={busy} onClick={() => void payInvoice(invoice.id)}>

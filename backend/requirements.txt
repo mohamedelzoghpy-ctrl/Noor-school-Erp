@@ -8,5 +8,7 @@ PyJWT==2.10.1
 python-multipart==0.0.20
 fpdf2==2.8.2
 openpyxl==3.1.5
+arabic-reshaper==3.0.0
+python-bidi==0.4.2
 redis==5.2.1
 rq==2.1.0

@@ -6,11 +6,86 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Optional, Sequence
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_permissions
+
+try:
+    import openpyxl
+    from fpdf import FPDF
+    import arabic_reshaper
+    from bidi.algorithm import get_display
+except Exception:  # pragma: no cover
+    openpyxl = None
+    FPDF = None
+    arabic_reshaper = None
+    get_display = None
+
+_FONT_PATH = Path(__file__).resolve().parents[1] / "assets" / "NotoSansArabic-Regular.ttf"
+
+
+def _ar(text: object) -> str:
+    s = "" if text is None else str(text)
+    if not s or arabic_reshaper is None or get_display is None:
+        return s
+    try:
+        return str(get_display(arabic_reshaper.reshape(s)))
+    except Exception:
+        return s
+
+
+def _xlsx_response(filename: str, headers: list[str], rows: list[list[object]]) -> StreamingResponse:
+    if openpyxl is None:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="مكتبة Excel غير متاحة")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "report"
+    ws.append(headers)
+    for row in rows:
+        ws.append(["" if v is None else v for v in row])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _pdf_table(title: str, headers: list[str], rows: list[list[object]], widths: list[int] | None = None) -> StreamingResponse:
+    if FPDF is None or not _FONT_PATH.exists():
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="مكتبة PDF/خط غير متاح")
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.add_font("Noto", "", str(_FONT_PATH))
+    pdf.set_font("Noto", size=14)
+    pdf.cell(0, 10, _ar(title), ln=True, align="C")
+    pdf.ln(2)
+    pdf.set_font("Noto", size=9)
+    if widths is None:
+        widths = [40] * len(headers)
+    for h, w in zip(headers, widths):
+        pdf.cell(w, 8, _ar(h), border=1, align="C")
+    pdf.ln()
+    for row in rows:
+        for value, w in zip(row, widths):
+            pdf.cell(w, 8, _ar(value), border=1, align="C")
+        pdf.ln()
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{title}.pdf"'},
+    )
 from app.db.session import get_db
 from app.models import (
     AcademicYear,
@@ -485,4 +560,155 @@ def results_export(
             )
             for row in report.rows
         ],
+    )
+
+
+# ================================================================ تصدير Excel / PDF
+@router.get("/attendance/excel")
+def attendance_excel(
+    from_date: date = Query(...),
+    to_date: date = Query(...),
+    section_id: Optional[int] = Query(default=None),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Response:
+    rows = _attendance_rows(db, user.school_id, from_date, to_date, section_id)
+    return _xlsx_response(
+        f"attendance-{from_date}-{to_date}.xlsx",
+        ["student_no", "full_name", "present", "absent", "late", "excused", "total"],
+        [[r.student_no, r.full_name, r.present, r.absent, r.late, r.excused, r.total] for r in rows],
+    )
+
+
+@router.get("/attendance/pdf")
+def attendance_pdf(
+    from_date: date = Query(...),
+    to_date: date = Query(...),
+    section_id: Optional[int] = Query(default=None),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Response:
+    rows = _attendance_rows(db, user.school_id, from_date, to_date, section_id)
+    return _pdf_table(
+        f"attendance-{from_date}-{to_date}",
+        ["الطالب", "حاضر", "غائب", "متأخر", "بإذن", "الإجمالي"],
+        [[f"{r.student_no} — {r.full_name}", r.present, r.absent, r.late, r.excused, r.total] for r in rows],
+        [80, 20, 20, 20, 20, 20],
+    )
+
+
+@router.get("/fees/excel")
+def fees_excel(
+    academic_year_id: int = Query(...),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Response:
+    report = _fee_report(db, user.school_id, academic_year_id)
+    return _xlsx_response(
+        f"fees-{academic_year_id}.xlsx",
+        ["student_no", "full_name", "invoiced", "paid", "outstanding", "overdue"],
+        [[r.student_no, r.full_name, float(r.invoiced), float(r.paid), float(r.outstanding), "yes" if r.overdue else "no"] for r in report.rows],
+    )
+
+
+@router.get("/fees/pdf")
+def fees_pdf(
+    academic_year_id: int = Query(...),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Response:
+    report = _fee_report(db, user.school_id, academic_year_id)
+    return _pdf_table(
+        f"fees-{academic_year_id}",
+        ["الطالب", "الإجمالي", "المدفوع", "المستحق", "متأخر"],
+        [[f"{r.student_no} — {r.full_name}", str(r.invoiced), str(r.paid), str(r.outstanding), "نعم" if r.overdue else "لا"] for r in report.rows],
+        [80, 25, 25, 25, 25],
+    )
+
+
+@router.get("/results/excel")
+def results_excel(
+    term_id: int = Query(...),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Response:
+    report = _result_report(db, user.school_id, term_id)
+    return _xlsx_response(
+        f"results-{term_id}.xlsx",
+        ["student_no", "full_name", "subject", "score", "letter", "pass"],
+        [[r.student_no, r.full_name, r.subject_name, None if r.weighted_score is None else float(r.weighted_score), r.letter, "" if r.is_pass is None else ("yes" if r.is_pass else "no")] for r in report.rows],
+    )
+
+
+@router.get("/results/pdf")
+def results_pdf(
+    term_id: int = Query(...),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Response:
+    report = _result_report(db, user.school_id, term_id)
+    return _pdf_table(
+        f"results-{term_id}",
+        ["الطالب", "المادة", "الدرجة", "التقدير", "ناجح"],
+        [[f"{r.student_no} — {r.full_name}", r.subject_name, "—" if r.weighted_score is None else str(r.weighted_score), r.letter or "—", "—" if r.is_pass is None else ("نعم" if r.is_pass else "لا")] for r in report.rows],
+        [75, 40, 25, 25, 25],
+    )
+
+
+@router.get("/report-card/pdf")
+def report_card_pdf(
+    student_id: int = Query(...),
+    term_id: int = Query(...),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+):
+    """بطاقة تقرير الطالب (PDF) لنتائج فصل دراسي."""
+    if FPDF is None or not _FONT_PATH.exists():
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="مكتبة PDF/خط غير متاح")
+    student = db.get(Student, student_id)
+    if student is None or student.school_id != user.school_id or student.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الطالب غير موجود")
+    term = db.get(Term, term_id)
+    if term is None or term.school_id != user.school_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الفصل الدراسي غير موجود")
+    rows = db.execute(
+        select(TermResult, Subject)
+        .join(Subject, Subject.id == TermResult.subject_id)
+        .where(
+            TermResult.school_id == user.school_id,
+            TermResult.term_id == term_id,
+            TermResult.student_id == student_id,
+        )
+        .order_by(Subject.name)
+    ).all()
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.add_font("Noto", "", str(_FONT_PATH))
+    pdf.set_font("Noto", size=16)
+    pdf.cell(0, 10, _ar("بطاقة تقرير الطالب"), ln=True, align="C")
+    pdf.set_font("Noto", size=11)
+    pdf.cell(0, 8, _ar(f"الفصل: {term.name}"), ln=True, align="R")
+    pdf.cell(0, 8, _ar(f"الطالب: {student.full_name} ({student.student_no})"), ln=True, align="R")
+    pdf.ln(3)
+    pdf.set_font("Noto", size=10)
+    pdf.cell(80, 8, _ar("المادة"), border=1, align="R")
+    pdf.cell(30, 8, _ar("الدرجة"), border=1, align="C")
+    pdf.cell(30, 8, _ar("التقدير"), border=1, align="C")
+    pdf.cell(30, 8, _ar("النتيجة"), border=1, align="C")
+    pdf.ln()
+    for result, subject in rows:
+        pdf.cell(80, 8, _ar(subject.name), border=1, align="R")
+        pdf.cell(30, 8, _ar("—" if result.weighted_score is None else str(result.weighted_score)), border=1, align="C")
+        pdf.cell(30, 8, _ar(result.letter or "—"), border=1, align="C")
+        pdf.cell(30, 8, _ar("—" if result.is_pass is None else ("ناجح" if result.is_pass else "راسب")), border=1, align="C")
+        pdf.ln()
+    buf = io.BytesIO()
+    pdf.output(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="report-card-{student.student_no}-{term_id}.pdf"'},
     )
