@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import mimetypes
+import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,9 +16,18 @@ from app.models import Attachment, User
 
 router = APIRouter(prefix="/attachments", tags=["attachments"])
 
+_ENTITY_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
+_ENTITY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_READ_CHUNK = 1024 * 1024
+
 
 def _upload_root() -> Path:
     return Path(get_settings().upload_dir or "uploads")
+
+
+def _allowed_extensions() -> set[str]:
+    raw = get_settings().upload_allowed_extensions or ""
+    return {item.strip().lower() for item in raw.split(",") if item.strip()}
 
 
 @router.get("")
@@ -55,27 +66,63 @@ async def upload_attachment(
     current_user: User = Depends(require_permissions("attachments.manage")),
     db: Session = Depends(get_db),
 ) -> dict:
+    settings = get_settings()
+    if not _ENTITY_TYPE_RE.match(entity_type):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="نوع الكيان غير صالح"
+        )
+    if not _ENTITY_ID_RE.match(entity_id):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="معرّف الكيان غير صالح"
+        )
+
+    original_name = Path(file.filename or "").name.strip()[:255]
+    ext = Path(original_name).suffix.lower()
+    allowed = _allowed_extensions()
+    if not ext or ext not in allowed:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="نوع الملف غير مسموح به",
+        )
+
+    max_bytes = max(int(settings.upload_max_bytes or 0), 1)
     root = _upload_root()
     root.mkdir(parents=True, exist_ok=True)
     school_dir = root / str(current_user.school_id)
     school_dir.mkdir(parents=True, exist_ok=True)
-    ext = Path(file.filename or "").suffix
     stored_name = f"{uuid.uuid4().hex}{ext}"
     dest = school_dir / stored_name
     size = 0
-    with dest.open("wb") as out:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            out.write(chunk)
-            size += len(chunk)
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = await file.read(_READ_CHUNK)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail="حجم الملف يتجاوز الحد المسموح به",
+                    )
+                out.write(chunk)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+
+    # Prefer the server-side mapping from the (whitelisted) extension over the
+    # client-declared MIME type so a file cannot be served under a spoofed type.
+    content_type = (
+        mimetypes.guess_type(original_name)[0]
+        or (file.content_type or "").strip()
+        or "application/octet-stream"
+    )[:100]
     att = Attachment(
         school_id=current_user.school_id,
         entity_type=entity_type,
         entity_id=entity_id,
-        filename=file.filename or stored_name,
-        content_type=file.content_type,
+        filename=original_name or stored_name,
+        content_type=content_type,
         size_bytes=size,
         storage_path=str(dest),
         uploaded_by=current_user.id,
@@ -98,7 +145,12 @@ def download_attachment(
     path = Path(att.storage_path)
     if not path.exists():
         raise HTTPException(status_code=404, detail="File missing")
-    return FileResponse(path, filename=att.filename, media_type=att.content_type or "application/octet-stream")
+    return FileResponse(
+        path,
+        filename=att.filename,
+        media_type=att.content_type or "application/octet-stream",
+        content_disposition_type="attachment",
+    )
 
 
 @router.delete("/{attachment_id}", status_code=204, response_model=None)

@@ -61,3 +61,26 @@ def create_user(
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def login_activated(
+    client: TestClient,
+    username: str,
+    password: str,
+    school_code: Optional[str] = None,
+    new_password: str = "Changed@12345",
+) -> dict:
+    """Login as a freshly-created user and complete the forced password change.
+
+    Users created by an admin start with must_change_password=True, so they
+    cannot call business endpoints until they pick a new password.
+    """
+    data = login(client, username, password, school_code)
+    response = client.post(
+        "/api/v1/auth/change-password",
+        headers=bearer(data["access_token"]),
+        json={"current_password": password, "new_password": new_password},
+    )
+    assert response.status_code == 200, response.text
+    tokens = response.json()
+    return {**data, "access_token": tokens["access_token"], "refresh_token": tokens["refresh_token"]}

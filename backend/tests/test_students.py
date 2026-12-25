@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from app.services.setup import create_school_with_admin
-from tests.helpers import bearer, create_user, login
+from tests.helpers import bearer, create_user, login, login_activated
 
 
 def create_student(client: TestClient, headers: dict, **overrides) -> dict:
@@ -187,7 +187,7 @@ def test_enrollment_flow(admin: dict, client: TestClient, academic_setup: dict) 
 
 def test_teacher_can_view_but_not_manage_students(admin: dict, client: TestClient) -> None:
     create_user(client, admin["headers"], "teacher", "teacher_students")
-    teacher = login(client, "teacher_students", "User@12345")
+    teacher = login_activated(client, "teacher_students", "User@12345")
     teacher_headers = bearer(teacher["access_token"])
 
     assert client.get("/api/v1/students", headers=teacher_headers).status_code == 200

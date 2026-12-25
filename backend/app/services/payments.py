@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models import Installment, Invoice, JournalEntry, JournalLine, Payment, User
 from app.services.audit import record_audit
+from app.services.numbering import next_journal_number
 
 
 def money(value: Decimal) -> Decimal:
@@ -24,6 +25,29 @@ def invoice_paid_total(invoice: Invoice) -> Decimal:
 
 def invoice_total(invoice: Invoice) -> Decimal:
     return money(sum((line.quantity * line.unit_price for line in invoice.lines), Decimal("0")))
+
+
+def lock_invoice_and_installments(db: Session, school_id: int, invoice_id: int) -> Optional[Invoice]:
+    """Load the invoice and its installments with row locks (PostgreSQL FOR UPDATE).
+
+    Every code path that changes an invoice's paid amounts must take this lock
+    first so concurrent payments, voids and webhooks are serialized.
+    """
+    invoice = db.scalar(
+        select(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.school_id == school_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if invoice is None:
+        return None
+    db.scalars(
+        select(Installment)
+        .where(Installment.invoice_id == invoice.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    return invoice
 
 
 def create_checkout(
@@ -49,7 +73,8 @@ def create_checkout(
     checkout_url = None
     if provider == "mock":
         # رابط محلي يكمّل الدفع فورًا عبر endpoint التأكيد (للتجربة بدون مزود خارجي)
-        checkout_url = f"/api/v1/portal/payments/{ref}/mock-complete"
+        if settings.environment == "development":
+            checkout_url = f"/api/v1/portal/payments/{ref}/mock-complete"
     else:
         # لمزوّد حقيقي: يُتوقع ضبط PAYMENT_API_KEY وإكمال التكامل لاحقًا.
         checkout_url = None
@@ -58,7 +83,7 @@ def create_checkout(
         school_id=school_id,
         invoice_id=invoice.id,
         amount=pay_amount,
-        currency="SAR",
+        currency=(settings.payment_currency or "EGP").strip().upper() or "EGP",
         provider=provider,
         provider_ref=ref,
         status="pending",
@@ -77,17 +102,6 @@ def create_checkout(
         after={"invoice_id": invoice.id, "amount": str(pay_amount), "provider": provider, "status": "pending"},
     )
     return payment
-
-
-def _next_journal_number(db: Session, school_id: int) -> str:
-    last = db.scalar(select(JournalEntry.number).where(JournalEntry.school_id == school_id).order_by(JournalEntry.id.desc()))
-    sequence = 1
-    if last:
-        try:
-            sequence = int(str(last).rsplit("-", 1)[-1]) + 1
-        except ValueError:
-            sequence = 1
-    return f"JRN-{sequence:06d}"
 
 
 def _assert_balanced(entry: JournalEntry) -> None:
@@ -118,15 +132,25 @@ def confirm_payment(
     actor_user_id: Optional[int],
 ) -> Payment:
     """يؤكد دفعًا معلقًا ويطبّقه على الفاتورة (idempotent)."""
+    # Lock the payment row first: concurrent webhooks for the same payment wait
+    # here, then observe status == completed and return without double-applying.
+    locked_payment = db.scalar(
+        select(Payment)
+        .where(Payment.id == payment.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_payment is not None:
+        payment = locked_payment
     if payment.status == "completed":
         return payment
     if payment.status == "failed":
         raise ValueError("هذا الدفع فشل ولا يمكن تأكيده")
 
-    invoice = db.get(Invoice, payment.invoice_id)
-    if invoice is None or invoice.school_id != payment.school_id:
+    invoice = lock_invoice_and_installments(db, payment.school_id, payment.invoice_id)
+    if invoice is None:
         raise ValueError("الفاتورة غير موجودة")
-    if invoice.voided_at is not None:
+    if invoice.voided_at is not None or invoice.status == "voided":
         raise ValueError("لا يمكن الدفع لفاتورة ملغاة")
 
     amount = money(Decimal(str(payment.amount)))
@@ -169,7 +193,7 @@ def confirm_payment(
 
     entry = JournalEntry(
         school_id=payment.school_id,
-        number=_next_journal_number(db, payment.school_id),
+        number=next_journal_number(db, payment.school_id),
         entry_date=date.today(),
         kind="payment",
         memo=f"دفع إلكتروني فاتورة {invoice.number} ({payment.provider_ref})",
@@ -201,6 +225,8 @@ def verify_webhook_secret(provided: Optional[str]) -> bool:
     settings = get_settings()
     secret = (settings.payment_webhook_secret or "").strip()
     if not secret:
+        if (settings.environment or "").strip().lower() == "production":
+            return False
         # بدون سر مُعدّ: نسمح فقط في وضع mock لتسهيل التطوير.
         return (settings.payment_provider or "mock").strip().lower() == "mock"
     return bool(provided) and hmac.compare_digest(provided or "", secret)

@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.helpers import bearer, create_user, login
+from tests.helpers import bearer, create_user, login_activated
 
 
 def _post(client: TestClient, headers: dict, path: str, body: dict) -> dict:
@@ -460,7 +460,7 @@ def test_results_reflect_after_recalculating_with_new_assessment(
 def test_teacher_views_but_cannot_manage_grades(admin: dict, client: TestClient, classroom_setup: dict) -> None:
     headers = admin["headers"]
     create_user(client, headers, "teacher", "grades_teacher")
-    teacher = login(client, "grades_teacher", "User@12345")
+    teacher = login_activated(client, "grades_teacher", "User@12345")
     teacher_headers = bearer(teacher["access_token"])
 
     assert (
@@ -502,7 +502,7 @@ def test_grades_isolated_per_school(admin: dict, client: TestClient, classroom_s
         },
     )
     assert created.status_code == 201, created.text
-    second = login(client, "admin2", "Admin@12345")
+    second = login_activated(client, "admin2", "Admin@12345")
     second_headers = bearer(second["access_token"])
 
     # لا توجد فئات ولا نتائج في المدرسة الثانية

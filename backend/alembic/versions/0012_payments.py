@@ -21,7 +21,7 @@ def upgrade() -> None:
         sa.Column("school_id", sa.Integer(), sa.ForeignKey("schools.id", ondelete="CASCADE"), nullable=False),
         sa.Column("invoice_id", sa.Integer(), sa.ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False),
         sa.Column("amount", sa.Numeric(12, 2), nullable=False),
-        sa.Column("currency", sa.String(length=10), nullable=False, server_default="SAR"),
+        sa.Column("currency", sa.String(length=10), nullable=False, server_default="EGP"),
         sa.Column("provider", sa.String(length=40), nullable=False, server_default="mock"),
         sa.Column("provider_ref", sa.String(length=120), nullable=True),
         sa.Column("status", sa.String(length=20), nullable=False, server_default="pending"),

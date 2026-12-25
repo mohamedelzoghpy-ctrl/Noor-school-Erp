@@ -2,7 +2,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.helpers import bearer, create_user, login
+from tests.helpers import bearer, create_user, login_activated
 
 
 def _post(client: TestClient, headers: dict, path: str, body: dict) -> dict:
@@ -133,7 +133,7 @@ def test_fee_item_crud_and_permissions(admin: dict, client: TestClient, fees_set
 
     # معلم يرى الرسوم لكن لا يضيفها
     create_user(client, headers, "teacher", "fees_teacher")
-    teacher = login(client, "fees_teacher", "User@12345")
+    teacher = login_activated(client, "fees_teacher", "User@12345")
     teacher_headers = bearer(teacher["access_token"])
     assert client.get(f"/api/v1/fee-items?academic_year_id={year_id}", headers=teacher_headers).status_code == 200
     forbidden = client.post(
@@ -435,14 +435,14 @@ def test_void_requires_accounting_manage(admin: dict, client: TestClient, fees_s
 
     # المحاسب يملك accounting.manage فيقوم بالإلغاء
     create_user(client, headers, "accountant", "void_acct")
-    accountant = login(client, "void_acct", "User@12345")
+    accountant = login_activated(client, "void_acct", "User@12345")
     acct_headers = bearer(accountant["access_token"])
     assert client.post(f"/api/v1/invoices/{invoice_other['id']}/void", headers=acct_headers, json={"reason": "acct"}).status_code == 200
 
     # معلم آخر لا يملك صلاحية المحاسبة: فاتورة ثالثة
     invoice_teacher = _paid_invoice(client, headers, fees_setup, tag="tch", student_index=2)
     create_user(client, headers, "teacher", "void_teacher")
-    teacher = login(client, "void_teacher", "User@12345")
+    teacher = login_activated(client, "void_teacher", "User@12345")
     t_headers = bearer(teacher["access_token"])
     assert client.post(f"/api/v1/invoices/{invoice_teacher['id']}/void", headers=t_headers, json={"reason": "teacher"}).status_code == 403
 
@@ -505,7 +505,7 @@ def test_journal_entry_rejects_line_with_both_sides(admin: dict, client: TestCli
 def test_accountant_can_post_journal_but_not_invoice(admin: dict, client: TestClient, fees_setup: dict) -> None:
     headers = admin["headers"]
     create_user(client, headers, "accountant", "acct_user")
-    accountant = login(client, "acct_user", "User@12345")
+    accountant = login_activated(client, "acct_user", "User@12345")
     acct_headers = bearer(accountant["access_token"])
 
     # المحاسب يرى القيود ويضيف قيدًا

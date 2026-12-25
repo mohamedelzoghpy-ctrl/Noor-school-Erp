@@ -11,8 +11,10 @@ and drops it afterwards.
 from __future__ import annotations
 
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, List
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 import app.models  # noqa: F401  (registers all models on Base.metadata)
 from alembic import command
 from alembic.config import Config
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.main import app
 from tests.helpers import bearer, bootstrap, login
@@ -502,3 +505,246 @@ def test_void_commits_reversals_and_audit_together(
     invoice_now = pg_client.get(f"/api/v1/invoices/{invoice['id']}", headers=headers).json()
     assert invoice_now["status"] == "paid"
     assert invoice_now["voided_at"] is None
+
+
+# ================================================================ concurrency (row locks + numbering)
+def _run_concurrently(funcs: List[Callable[[], Any]]) -> List[Any]:
+    """Start every callable at the same instant and return their results in order."""
+    barrier = threading.Barrier(len(funcs))
+
+    def run(func: Callable[[], Any]) -> Any:
+        barrier.wait(timeout=10)
+        return func()
+
+    with ThreadPoolExecutor(max_workers=len(funcs)) as pool:
+        futures = [pool.submit(run, func) for func in funcs]
+        return [future.result(timeout=60) for future in futures]
+
+
+def _add_student(client: TestClient, headers: dict, basics: dict, name: str) -> dict:
+    """Add another student enrolled in the same section as ``basics``."""
+    student = _post(client, headers, "/api/v1/students", {"full_name": name})
+    first = client.get(f"/api/v1/students/{basics['student_id']}", headers=headers).json()
+    section_id = first["enrollments"][0]["section_id"]
+    client.post(
+        "/api/v1/enrollments",
+        headers=headers,
+        json={
+            "student_id": student["id"],
+            "academic_year_id": basics["year_id"],
+            "section_id": section_id,
+        },
+    )
+    enrollment = client.get(f"/api/v1/students/{student['id']}", headers=headers).json()[
+        "enrollments"
+    ][0]
+    return {"student_id": student["id"], "enrollment_id": enrollment["id"]}
+
+
+def _invoice_payload(basics: dict, student: dict, *, with_installments: bool = True) -> dict:
+    body = {
+        "student_id": student["student_id"],
+        "enrollment_id": student["enrollment_id"],
+        "academic_year_id": basics["year_id"],
+        "term_id": basics["term_id"],
+        "issue_date": "2027-09-05",
+        "due_date": "2027-10-05",
+        "lines": [
+            {
+                "description": basics["item_name"],
+                "quantity": 1,
+                "unit_price": 500,
+                "fee_item_id": basics["fee_item_id"],
+            }
+        ],
+    }
+    if with_installments:
+        body["installments"] = [
+            {"due_date": "2027-09-15", "amount": 200},
+            {"due_date": "2027-10-15", "amount": 300},
+        ]
+    return body
+
+
+def test_concurrent_invoice_creation_allocates_unique_numbers(
+    pg_client: TestClient, pg_engine: Any
+) -> None:
+    """Parallel invoice creations in one school never share a number."""
+    headers = _bootstrap(pg_client)["headers"]
+    basics = _create_basics(pg_client, headers, "num")
+    students = [_add_student(pg_client, headers, basics, f"طالب {i}") for i in range(4)]
+
+    def create(student: dict) -> Any:
+        return pg_client.post("/api/v1/invoices", headers=headers, json=_invoice_payload(basics, student))
+
+    responses = _run_concurrently([lambda st=st: create(st) for st in students])
+    assert [response.status_code for response in responses] == [201, 201, 201, 201], [
+        response.text for response in responses
+    ]
+    numbers = sorted(response.json()["number"] for response in responses)
+    prefix = f"INV-{basics['year_id']}-{basics['term_id']}-"
+    assert numbers == [f"{prefix}{i:04d}" for i in range(1, 5)]
+    assert _one(pg_engine, "SELECT COUNT(DISTINCT number) FROM invoices") == 4
+
+
+def test_concurrent_manual_payments_never_overpay(
+    pg_client: TestClient, pg_engine: Any
+) -> None:
+    """Eight 100 payments race for a 500 invoice: exactly five apply."""
+    headers = _bootstrap(pg_client)["headers"]
+    basics = _create_basics(pg_client, headers, "race")
+    invoice = _post(
+        pg_client,
+        headers,
+        "/api/v1/invoices",
+        _invoice_payload(basics, {"student_id": basics["student_id"], "enrollment_id": basics["enrollment_id"]}),
+    )
+
+    def pay() -> Any:
+        return pg_client.post(f"/api/v1/invoices/{invoice['id']}/pay?amount=100", headers=headers)
+
+    responses = _run_concurrently([pay] * 8)
+    statuses = [response.status_code for response in responses]
+    assert statuses.count(200) == 5, [(r.status_code, r.text) for r in responses]
+    assert statuses.count(422) == 3, [(r.status_code, r.text) for r in responses]
+
+    final = pg_client.get(f"/api/v1/invoices/{invoice['id']}", headers=headers).json()
+    assert float(final["paid_total"]) == 500
+    assert final["status"] == "paid"
+    assert sum(float(inst["paid_amount"]) for inst in final["installments"]) == 500
+
+    entries = _rows(
+        pg_engine,
+        "SELECT number FROM journal_entries WHERE invoice_id = :iid AND kind = 'payment' ORDER BY number",
+        {"iid": invoice["id"]},
+    )
+    assert [row[0] for row in entries] == [f"JRN-{i:06d}" for i in range(1, 6)]
+
+
+def test_concurrent_void_is_applied_once(pg_client: TestClient, pg_engine: Any) -> None:
+    """Four concurrent void requests: one wins, the rest get 409."""
+    headers = _bootstrap(pg_client)["headers"]
+    invoice = _make_paid_invoice(pg_client, headers, "voidrace")
+
+    def void() -> Any:
+        return pg_client.post(
+            f"/api/v1/invoices/{invoice['id']}/void",
+            headers=headers,
+            json={"reason": "إلغاء متزامن"},
+        )
+
+    responses = _run_concurrently([void] * 4)
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [200, 409, 409, 409], [(r.status_code, r.text) for r in responses]
+
+    reversals = _one(
+        pg_engine,
+        "SELECT COUNT(*) FROM journal_entries WHERE invoice_id = :iid AND kind = 'reversal'",
+        {"iid": invoice["id"]},
+    )
+    assert reversals == 2
+    void_audits = _one(
+        pg_engine,
+        "SELECT COUNT(*) FROM audit_logs WHERE entity = 'invoice' AND action = 'void' "
+        "AND entity_id = CAST(:iid AS text)",
+        {"iid": invoice["id"]},
+    )
+    assert void_audits == 1
+
+
+def test_concurrent_payment_webhooks_are_idempotent(
+    pg_client: TestClient, pg_engine: Any
+) -> None:
+    """Duplicate webhook deliveries for one payment apply it only once."""
+    headers = _bootstrap(pg_client)["headers"]
+    basics = _create_basics(pg_client, headers, "hook")
+    invoice = _post(
+        pg_client,
+        headers,
+        "/api/v1/invoices",
+        _invoice_payload(basics, {"student_id": basics["student_id"], "enrollment_id": basics["enrollment_id"]}),
+    )
+    school_id = _one(pg_engine, "SELECT id FROM schools LIMIT 1")
+    ref = "pay_race_0001"
+    with pg_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO payments (school_id, invoice_id, amount, currency, provider, "
+                "provider_ref, status) VALUES (:sid, :iid, 500, 'EGP', 'mock', :ref, 'pending')"
+            ),
+            {"sid": school_id, "iid": invoice["id"], "ref": ref},
+        )
+
+    webhook_secret = get_settings().payment_webhook_secret or ""
+
+    def deliver() -> Any:
+        return pg_client.post(
+            "/api/v1/payments/webhook",
+            headers={"X-Webhook-Secret": webhook_secret},
+            json={"provider_ref": ref},
+        )
+
+    responses = _run_concurrently([deliver] * 5)
+    assert [response.status_code for response in responses] == [200] * 5, [
+        response.text for response in responses
+    ]
+    assert all(response.json()["status"] == "completed" for response in responses)
+
+    final = pg_client.get(f"/api/v1/invoices/{invoice['id']}", headers=headers).json()
+    assert float(final["paid_total"]) == 500
+    assert final["status"] == "paid"
+    assert _one(
+        pg_engine,
+        "SELECT COUNT(*) FROM journal_entries WHERE invoice_id = :iid AND kind = 'payment'",
+        {"iid": invoice["id"]},
+    ) == 1
+
+
+def test_concurrent_bootstrap_creates_one_school(pg_client: TestClient, pg_engine: Any) -> None:
+    """Two simultaneous bootstrap requests: one creates the school, the other gets 409."""
+    from tests.helpers import BOOTSTRAP_PAYLOAD
+
+    def boot() -> Any:
+        return pg_client.post("/api/v1/auth/bootstrap", json=BOOTSTRAP_PAYLOAD)
+
+    responses = _run_concurrently([boot, boot])
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [201, 409], [(r.status_code, r.text) for r in responses]
+    assert _one(pg_engine, "SELECT COUNT(*) FROM schools") == 1
+
+
+def test_concurrent_payroll_approve_posts_one_journal(
+    pg_client: TestClient, pg_engine: Any
+) -> None:
+    """Approving the same payroll run concurrently posts exactly one journal entry."""
+    headers = _bootstrap(pg_client)["headers"]
+    staff = pg_client.post(
+        "/api/v1/staff",
+        headers=headers,
+        json={
+            "full_name": "موظف الرواتب",
+            "employee_no": "EMP-1",
+            "job_title": "أخصائي",
+            "base_salary": 1000,
+        },
+    )
+    assert staff.status_code == 201, staff.text
+    run = pg_client.post("/api/v1/hr/payroll-runs", headers=headers, json={"month": "2026-12"})
+    assert run.status_code == 201, run.text
+    run_id = run.json()["id"]
+    assert run.json()["items"]
+
+    def approve() -> Any:
+        return pg_client.post(f"/api/v1/hr/payroll-runs/{run_id}/approve", headers=headers)
+
+    responses = _run_concurrently([approve] * 4)
+    statuses = sorted(response.status_code for response in responses)
+    assert statuses == [200, 409, 409, 409], [(r.status_code, r.text) for r in responses]
+    assert _one(
+        pg_engine,
+        "SELECT COUNT(*) FROM journal_entries WHERE kind = 'payroll'",
+    ) == 1
+    assert _one(
+        pg_engine,
+        "SELECT COUNT(*) FROM journal_entries WHERE kind = 'payroll' AND number = 'JRN-000001'",
+    ) == 1

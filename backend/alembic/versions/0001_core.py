@@ -80,6 +80,7 @@ def upgrade() -> None:
         sa.Column("password_hash", sa.String(length=255), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("must_change_password", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("token_version", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("last_login_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("linked_type", sa.String(length=20), nullable=True),
         sa.Column("linked_id", sa.BigInteger(), nullable=True),

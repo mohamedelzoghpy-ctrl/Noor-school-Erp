@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, require_permissions
+from app.core.deps import get_authenticated_user, require_permissions
 from app.core.queue import enqueue
 from app.db.session import get_db
 from app.models import Notification, User
@@ -25,7 +25,7 @@ manage = require_permissions("notifications.manage")
 def list_notifications(
     unread_only: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_authenticated_user),
     db: Session = Depends(get_db),
 ) -> List[Notification]:
     """إشعارات المستخدم الحالي فقط."""
@@ -39,7 +39,7 @@ def list_notifications(
 
 @router.get("/unread-count", response_model=UnreadCount)
 def unread_count(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    user: User = Depends(get_authenticated_user), db: Session = Depends(get_db)
 ) -> UnreadCount:
     unread = db.scalar(
         select(func.count()).where(
@@ -54,7 +54,7 @@ def unread_count(
 @router.post("/{notification_id}/read", response_model=NotificationOut)
 def mark_read(
     notification_id: int,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_authenticated_user),
     db: Session = Depends(get_db),
 ) -> Notification:
     notification = db.get(Notification, notification_id)
@@ -74,7 +74,7 @@ def mark_read(
 
 @router.post("/read-all", response_model=Message)
 def mark_all_read(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    user: User = Depends(get_authenticated_user), db: Session = Depends(get_db)
 ) -> Message:
     db.execute(
         update(Notification)

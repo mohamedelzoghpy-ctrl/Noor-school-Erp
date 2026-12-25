@@ -25,11 +25,19 @@ from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
 import app.models  # noqa: E402, F401
-from app.core.rate_limit import rate_limit  # noqa: E402
+from app.core.rate_limit import rate_limit, reset_rate_limit_state  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from tests.helpers import bearer, bootstrap  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _clean_rate_limit_state() -> Iterator[None]:
+    """Keep login/rate-limit counters isolated between tests."""
+    reset_rate_limit_state()
+    yield
+    reset_rate_limit_state()
 
 
 @pytest.fixture()

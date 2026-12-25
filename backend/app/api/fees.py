@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -40,6 +40,7 @@ from app.schemas.fees import (
     FeePlanOut,
     InstallmentOut,
     InvoiceCreate,
+    InvoiceLineIn,
     InvoiceLineOut,
     InvoiceOut,
     InvoiceSummaryRow,
@@ -50,6 +51,8 @@ from app.schemas.fees import (
     VoidInvoiceResponse,
 )
 from app.services.audit import record_audit
+from app.services.numbering import next_invoice_number, next_journal_number
+from app.services.payments import lock_invoice_and_installments
 
 try:
     import arabic_reshaper
@@ -155,35 +158,6 @@ def _recalc_status(invoice: Invoice) -> str:
 
 def _apply_status(invoice: Invoice) -> None:
     invoice.status = _recalc_status(invoice)
-
-
-def _next_invoice_number(db: Session, school_id: int, year_id: int, term_id: int) -> str:
-    prefix = f"INV-{year_id}-{term_id}-"
-    last = db.scalar(
-        select(func.max(Invoice.number)).where(
-            Invoice.school_id == school_id, Invoice.number.like(prefix + "%")
-        )
-    )
-    sequence = 1
-    if last:
-        try:
-            sequence = int(last.rsplit("-", 1)[-1]) + 1
-        except ValueError:
-            sequence = 1
-    return f"{prefix}{sequence:04d}"
-
-
-def _next_journal_number(db: Session, school_id: int) -> str:
-    last = db.scalar(
-        select(func.max(JournalEntry.number)).where(JournalEntry.school_id == school_id)
-    )
-    sequence = 1
-    if last:
-        try:
-            sequence = int(last.rsplit("-", 1)[-1]) + 1
-        except ValueError:
-            sequence = 1
-    return f"JRN-{sequence:06d}"
 
 
 # ================================================================ بنود الرسوم
@@ -328,6 +302,11 @@ def create_fee_plan(
         fee_item = db.get(FeeItem, entry.fee_item_id)
         if fee_item is None or fee_item.school_id != user.school_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بند الرسوم غير موجود")
+        if fee_item.academic_year_id != payload.academic_year_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="بند الرسوم لا يتبع السنة الدراسية للخطة",
+            )
         db.add(FeePlanItem(plan_id=plan.id, fee_item_id=entry.fee_item_id, quantity=entry.quantity))
 
     record_audit(
@@ -372,7 +351,12 @@ def _build_invoice(
     payload: InvoiceCreate,
 ) -> Invoice:
     _get_year(db, school_id, payload.academic_year_id)
-    _get_term(db, school_id, payload.term_id)
+    term = _get_term(db, school_id, payload.term_id)
+    if term.academic_year_id != payload.academic_year_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="الفصل الدراسي لا يتبع هذه السنة الدراسية",
+        )
     _get_student(db, school_id, payload.student_id)
     enrollment = _get_enrollment(db, school_id, payload.enrollment_id)
     if enrollment.student_id != payload.student_id:
@@ -412,7 +396,7 @@ def _build_invoice(
         enrollment_id=payload.enrollment_id,
         academic_year_id=payload.academic_year_id,
         term_id=payload.term_id,
-        number=_next_invoice_number(db, school_id, payload.academic_year_id, payload.term_id),
+        number=next_invoice_number(db, school_id, payload.academic_year_id, payload.term_id),
         issue_date=payload.issue_date,
         due_date=payload.due_date,
         status="issued",
@@ -433,6 +417,11 @@ def _build_invoice(
             fee_item = db.get(FeeItem, line.fee_item_id)
             if fee_item is None or fee_item.school_id != school_id:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بند الرسوم غير موجود")
+            if fee_item.academic_year_id != payload.academic_year_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="بند الرسوم لا يتبع هذه السنة الدراسية",
+                )
             # إذا كان البند مقيَّدًا بصف أو صف دراسي، تحقق من صلاحية الطالب
             if fee_item.grade_level_id is not None or fee_item.section_id is not None:
                 section_id = enrollment.section_id
@@ -691,7 +680,15 @@ def pay_invoice(
 
     إن لم تُمرَّر قيمة، يُحسب المبلغ المتبقي للفاتورة.
     """
-    invoice = _get_invoice(db, user.school_id, invoice_id)
+    # Row lock serializes concurrent payments/voids on the same invoice.
+    invoice = lock_invoice_and_installments(db, user.school_id, invoice_id)
+    if invoice is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الفاتورة غير موجودة")
+    if invoice.voided_at is not None or invoice.status == "voided":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="لا يمكن تسجيل دفع على فاتورة ملغاة",
+        )
     total = _invoice_total(invoice.lines)
     paid = _paid_total(invoice)
     remaining = _money(total - paid)
@@ -740,7 +737,7 @@ def pay_invoice(
     # قيد محاسبي متوازن: مدين صندوق/بنك، دائن ذمة طالب
     entry = JournalEntry(
         school_id=user.school_id,
-        number=_next_journal_number(db, user.school_id),
+        number=next_journal_number(db, user.school_id),
         entry_date=date.today(),
         kind="payment",
         memo=f"دفع فاتورة {invoice.number}",
@@ -808,8 +805,11 @@ def void_invoice(
     يضيف لكل قيد دفع قيدًا معاكسًا متوازنًا (reversal_of_id يشير إلى
     الأصل) ويصفّر الأقساط ويضع الفاتورة في حالة voided.
     """
-    invoice = _get_invoice(db, user.school_id, invoice_id)
-    if invoice.voided_at is not None:
+    # Row lock serializes voids with concurrent payments/webhooks.
+    invoice = lock_invoice_and_installments(db, user.school_id, invoice_id)
+    if invoice is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الفاتورة غير موجودة")
+    if invoice.voided_at is not None or invoice.status == "voided":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="الفاتورة ملغاة مسبقًا",
@@ -820,7 +820,7 @@ def void_invoice(
     for entry in payments:
         reversal = JournalEntry(
             school_id=user.school_id,
-            number=_next_journal_number(db, user.school_id),
+            number=next_journal_number(db, user.school_id),
             entry_date=date.today(),
             kind="reversal",
             memo=f"إلغاء فاتورة {invoice.number} (عكس {entry.number})",
@@ -979,31 +979,105 @@ def bulk_invoices_from_plan(
     term_id: int = Query(...),
     fee_plan_id: int = Query(...),
     section_id: Optional[int] = Query(default=None),
+    due_date: Optional[date] = Query(default=None),
     user: User = Depends(manage),
     db: Session = Depends(get_db),
 ) -> dict:
+    """ينشئ فواتير لكل الطلاب المؤهلين لخطة رسوم.
+
+    يحترم نطاق الخطة (الصف/القسم) ويتحقق من أهلية كل بند لكل طالب بنفس قواعد
+    الفاتورة الفردية (`_build_invoice`)، بما فيها التواريخ وتفرد الفاتورة.
+    """
     _get_year(db, user.school_id, academic_year_id)
-    _get_term(db, user.school_id, term_id)
+    term = _get_term(db, user.school_id, term_id)
+    if term.academic_year_id != academic_year_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="الفصل الدراسي لا يتبع هذه السنة الدراسية",
+        )
     plan = db.get(FeePlan, fee_plan_id)
     if plan is None or plan.school_id != user.school_id or plan.academic_year_id != academic_year_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="خطة الرسوم غير موجودة")
-    plan_items = db.scalars(select(FeePlanItem).where(FeePlanItem.plan_id == plan.id)).all()
+    plan_items = list(
+        db.scalars(
+            select(FeePlanItem).where(FeePlanItem.plan_id == plan.id).order_by(FeePlanItem.id)
+        ).all()
+    )
     if not plan_items:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الخطة لا تحتوي بنودًا")
 
-    q = select(Enrollment, Student).join(Student, Student.id == Enrollment.student_id).where(
-        Enrollment.school_id == user.school_id,
-        Enrollment.academic_year_id == academic_year_id,
-        Enrollment.status == "active",
-        Student.deleted_at.is_(None),
-    )
+    issue_date = date.today()
+    effective_due_date = due_date or issue_date
+    if effective_due_date < issue_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="تاريخ الاستحقاق لا يمكن أن يكون قبل تاريخ الصرف",
+        )
+
+    fee_items: dict[int, FeeItem] = {}
+    for pi in plan_items:
+        fee_item = db.get(FeeItem, pi.fee_item_id)
+        if (
+            fee_item is None
+            or fee_item.school_id != user.school_id
+            or fee_item.academic_year_id != academic_year_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="الخطة تحتوي بند رسوم غير صالح",
+            )
+        fee_items[pi.fee_item_id] = fee_item
+
+    # Resolve the targeted section/grade and make sure the plan scope is respected.
+    section_level_id: Optional[int] = None
     if section_id is not None:
-        q = q.where(Enrollment.section_id == section_id)
-    enrollments = list(db.execute(q.order_by(Student.full_name, Student.id)).all())
+        target_section = db.get(Section, section_id)
+        if (
+            target_section is None
+            or target_section.school_id != user.school_id
+            or target_section.academic_year_id != academic_year_id
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="القسم غير موجود")
+        section_level_id = target_section.grade_level_id
+    if plan.section_id is not None and section_id is not None and plan.section_id != section_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="خطة الرسوم لا تنطبق على هذا القسم",
+        )
+    if (
+        plan.section_id is None
+        and plan.grade_level_id is not None
+        and section_level_id is not None
+        and plan.grade_level_id != section_level_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="خطة الرسوم لا تنطبق على صف هذا القسم",
+        )
+
+    query = (
+        select(Enrollment, Student)
+        .join(Student, Student.id == Enrollment.student_id)
+        .where(
+            Enrollment.school_id == user.school_id,
+            Enrollment.academic_year_id == academic_year_id,
+            Enrollment.status == "active",
+            Student.deleted_at.is_(None),
+        )
+    )
+    target_section_id = section_id if section_id is not None else plan.section_id
+    if target_section_id is not None:
+        query = query.where(Enrollment.section_id == target_section_id)
+    elif plan.grade_level_id is not None:
+        query = query.join(Section, Section.id == Enrollment.section_id).where(
+            Section.school_id == user.school_id,
+            Section.grade_level_id == plan.grade_level_id,
+        )
+    enrollments = list(db.execute(query.order_by(Student.full_name, Student.id)).all())
+
     created = 0
     skipped = 0
     errors: list[dict] = []
-    issue_date = date.today()
     for enrollment, student in enrollments:
         existing = db.scalar(
             select(Invoice.id).where(
@@ -1016,47 +1090,35 @@ def bulk_invoices_from_plan(
         if existing:
             skipped += 1
             continue
-        try:
-            payload_lines = []
-            for pi in plan_items:
-                fi = db.get(FeeItem, pi.fee_item_id)
-                if fi is None or not fi.is_active:
-                    continue
-                payload_lines.append(
-                    {"fee_item_id": fi.id, "description": fi.name, "quantity": pi.quantity, "unit_price": fi.amount}
-                )
-            if not payload_lines:
-                skipped += 1
-                continue
-            invoice = Invoice(
-                school_id=user.school_id,
-                student_id=student.id,
-                enrollment_id=enrollment.id,
-                academic_year_id=academic_year_id,
-                term_id=term_id,
-                number=_next_invoice_number(db, user.school_id, academic_year_id, term_id),
-                issue_date=issue_date,
-                due_date=issue_date,
-                status="issued",
+        lines = [
+            InvoiceLineIn(
+                fee_item_id=pi.fee_item_id,
+                description=fee_items[pi.fee_item_id].name,
+                quantity=pi.quantity,
+                unit_price=fee_items[pi.fee_item_id].amount,
             )
-            db.add(invoice)
-            db.flush()
-            for line in payload_lines:
-                invoice.lines.append(
-                    InvoiceLine(
-                        fee_item_id=line["fee_item_id"],
-                        description=line["description"],
-                        quantity=line["quantity"],
-                        unit_price=line["unit_price"],
-                    )
-                )
-            total = _invoice_total(invoice.lines)
-            if total <= 0:
-                db.rollback()
-                errors.append({"student_id": student.id, "error": "إجمالي غير صالح"})
-                continue
+            for pi in plan_items
+            if fee_items[pi.fee_item_id].is_active
+        ]
+        if not lines:
+            skipped += 1
+            continue
+        payload = InvoiceCreate(
+            student_id=student.id,
+            enrollment_id=enrollment.id,
+            academic_year_id=academic_year_id,
+            term_id=term_id,
+            issue_date=issue_date,
+            due_date=effective_due_date,
+            lines=lines,
+        )
+        try:
+            _build_invoice(db, school_id=user.school_id, user=user, payload=payload)
             db.commit()
             created += 1
+        except HTTPException as exc:
+            db.rollback()
+            errors.append({"student_id": student.id, "error": exc.detail})
         except Exception as exc:  # noqa: BLE001
             db.rollback()
             errors.append({"student_id": student.id, "error": str(exc)})

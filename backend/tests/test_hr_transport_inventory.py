@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.helpers import bearer, create_user, login
+from tests.helpers import bearer, create_user, login_activated
 
 
 def _staff(client: TestClient, headers: dict) -> dict:
@@ -90,7 +90,7 @@ def test_payroll_rejects_deductions_above_base(admin: dict, client: TestClient) 
 def test_payroll_requires_permission(admin: dict, client: TestClient) -> None:
     headers = admin["headers"]
     create_user(client, headers, "teacher", "payroll_teacher")
-    teacher_headers = bearer(login(client, "payroll_teacher", "User@12345")["access_token"])
+    teacher_headers = bearer(login_activated(client, "payroll_teacher", "User@12345")["access_token"])
 
     # المعلم لا يرى المسيرات ولا يستطيع إنشاء أو تعديلها
     assert client.get("/api/v1/hr/payroll-runs", headers=teacher_headers).status_code == 403
@@ -390,7 +390,7 @@ def test_notifications_mark_read_and_permission(admin: dict, client: TestClient)
     assert all_read.status_code == 200
 
     create_user(client, headers, "teacher", "notify_teacher")
-    teacher_headers = bearer(login(client, "notify_teacher", "User@12345")["access_token"])
+    teacher_headers = bearer(login_activated(client, "notify_teacher", "User@12345")["access_token"])
     assert client.get("/api/v1/notifications", headers=teacher_headers).status_code == 200
     forbidden = client.post(
         "/api/v1/notifications",

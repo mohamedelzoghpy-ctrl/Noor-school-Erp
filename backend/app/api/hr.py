@@ -37,6 +37,7 @@ from app.schemas.hr import (
     StaffLeaveOut,
 )
 from app.services.audit import record_audit, snapshot
+from app.services.numbering import next_journal_number
 
 router = APIRouter(prefix="/hr", tags=["hr"])
 
@@ -68,24 +69,19 @@ def _get_leave(db: Session, school_id: int, leave_id: int) -> StaffLeave:
     return leave
 
 
-def _get_run(db: Session, school_id: int, run_id: int) -> PayrollRun:
-    run = db.get(PayrollRun, run_id)
+def _get_run(db: Session, school_id: int, run_id: int, *, lock: bool = False) -> PayrollRun:
+    if lock:
+        run = db.scalar(
+            select(PayrollRun)
+            .where(PayrollRun.id == run_id, PayrollRun.school_id == school_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    else:
+        run = db.get(PayrollRun, run_id)
     if run is None or run.school_id != school_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="مسير الرواتب غير موجود")
     return run
-
-
-def _next_journal_number(db: Session, school_id: int) -> str:
-    last = db.scalar(
-        select(func.max(JournalEntry.number)).where(JournalEntry.school_id == school_id)
-    )
-    sequence = 1
-    if last:
-        try:
-            sequence = int(last.rsplit("-", 1)[-1]) + 1
-        except ValueError:
-            sequence = 1
-    return f"JRN-{sequence:06d}"
 
 
 # ================================================================ حضور الموظفين
@@ -489,7 +485,7 @@ def update_payroll_item(
     user: User = Depends(payroll_manage),
     db: Session = Depends(get_db),
 ) -> PayrollItemOut:
-    run = _get_run(db, user.school_id, run_id)
+    run = _get_run(db, user.school_id, run_id, lock=True)
     if run.status != "draft":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="لا يمكن تعديل مسير رواتب معتمد"
@@ -544,7 +540,7 @@ def approve_payroll_run(
     db: Session = Depends(get_db),
 ) -> PayrollRunOut:
     """يعتمد المسير وينشئ قيدًا محاسبيًا متوازنًا: مصروف رواتب / صندوق."""
-    run = _get_run(db, user.school_id, run_id)
+    run = _get_run(db, user.school_id, run_id, lock=True)
     if run.status != "draft":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="المسير معتمد بالفعل"
@@ -558,7 +554,7 @@ def approve_payroll_run(
 
     entry = JournalEntry(
         school_id=user.school_id,
-        number=_next_journal_number(db, user.school_id),
+        number=next_journal_number(db, user.school_id),
         entry_date=date.today(),
         kind="payroll",
         memo=f"رواتب {run.month}",
@@ -605,7 +601,7 @@ def delete_payroll_run(
     user: User = Depends(payroll_manage),
     db: Session = Depends(get_db),
 ) -> Message:
-    run = _get_run(db, user.school_id, run_id)
+    run = _get_run(db, user.school_id, run_id, lock=True)
     if run.status != "draft":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="لا يمكن حذف مسير رواتب معتمد"

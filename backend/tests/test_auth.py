@@ -59,7 +59,7 @@ def test_login_wrong_password(client: TestClient) -> None:
     assert unknown_school.status_code == 401
 
 
-def test_refresh_rotates_and_revokes_old_token(client: TestClient) -> None:
+def test_refresh_rotates_and_detects_token_reuse(client: TestClient) -> None:
     data = bootstrap(client)
     refreshed = client.post(
         "/api/v1/auth/refresh", json={"refresh_token": data["refresh_token"]}
@@ -69,15 +69,20 @@ def test_refresh_rotates_and_revokes_old_token(client: TestClient) -> None:
     assert new_tokens["refresh_token"] != data["refresh_token"]
     assert new_tokens["access_token"]
 
+    # Reusing a rotated token is treated as theft: the whole token family dies.
     reused = client.post(
         "/api/v1/auth/refresh", json={"refresh_token": data["refresh_token"]}
     )
     assert reused.status_code == 401
 
-    accepted = client.post(
+    rejected = client.post(
         "/api/v1/auth/refresh", json={"refresh_token": new_tokens["refresh_token"]}
     )
-    assert accepted.status_code == 200
+    assert rejected.status_code == 401
+
+    # The access token issued from the rotated token is revoked as well.
+    me = client.get("/api/v1/auth/me", headers=bearer(new_tokens["access_token"]))
+    assert me.status_code == 401
 
 
 def test_refresh_rejects_access_token(client: TestClient) -> None:

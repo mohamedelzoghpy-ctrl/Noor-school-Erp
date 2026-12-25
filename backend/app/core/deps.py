@@ -18,6 +18,7 @@ def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
+    """Authenticate the bearer token. Does not enforce password change yet."""
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -44,6 +45,25 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="الحساب غير متاح")
+
+    token_version = int(payload.get("ver", 0) or 0)
+    if token_version != (user.token_version or 0):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="انتهت الجلسة، سجّل الدخول من جديد",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+def get_authenticated_user(user: User = Depends(get_current_user)) -> User:
+    """Like get_current_user, but blocks users who must change their password first."""
+    if user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="يجب تغيير كلمة المرور قبل استخدام النظام",
+            headers={"X-Password-Change-Required": "1"},
+        )
     return user
 
 
@@ -62,7 +82,7 @@ def require_any_permission(*accepted: str) -> Callable[..., User]:
     """بوابة صلاحيات: تسمح الطلب إذا ملك المستخدم أي صلاحية من المطلوب."""
 
     def dependency(
-        user: User = Depends(get_current_user),
+        user: User = Depends(get_authenticated_user),
         db: Session = Depends(get_db),
     ) -> User:
         granted = get_user_permissions(db, user)
@@ -80,7 +100,7 @@ def require_permissions(*required: str) -> Callable[..., User]:
     """بوابة صلاحيات: ترفض الطلب ما لم يملك المستخدم كل الصلاحيات المطلوبة."""
 
     def dependency(
-        user: User = Depends(get_current_user),
+        user: User = Depends(get_authenticated_user),
         db: Session = Depends(get_db),
     ) -> User:
         granted = get_user_permissions(db, user)

@@ -35,7 +35,13 @@ from app.schemas.portal import (
     PortalInvoicesOut,
     PortalMeOut,
 )
-from app.services.payments import confirm_payment, create_checkout, invoice_paid_total, invoice_total
+from app.services.payments import (
+    confirm_payment,
+    create_checkout,
+    invoice_paid_total,
+    invoice_total,
+    lock_invoice_and_installments,
+)
 
 router = APIRouter(prefix="/portal", tags=["portal"])
 
@@ -266,8 +272,8 @@ def portal_pay_online(
     user: User = Depends(access),
     db: Session = Depends(get_db),
 ) -> dict:
-    invoice = db.get(Invoice, invoice_id)
-    if invoice is None or invoice.school_id != user.school_id:
+    invoice = lock_invoice_and_installments(db, user.school_id, invoice_id)
+    if invoice is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الفاتورة غير موجودة")
     # تحقق من أن الفاتورة تخص طالبًا مرتبطًا بالمستخدم
     allowed = False

@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     refresh_token_days: int = 7
     password_iterations: int = 600_000
 
+    # Comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For is trusted.
+    # Empty means: never trust forwarded headers (use the TCP peer address).
+    trusted_proxies: str = ""
+
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
@@ -30,17 +34,45 @@ class Settings(BaseSettings):
     smtp_from: str = "school-erp@example.com"
     smtp_use_tls: bool = True
     upload_dir: str = "uploads"
+    upload_max_bytes: int = 10 * 1024 * 1024
+    upload_allowed_extensions: str = (
+        ".pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt"
+    )
 
     redis_url: str = "redis://localhost:6379/0"
 
     payment_provider: str = "mock"
     payment_api_key: str = ""
     payment_webhook_secret: str = ""
+    payment_currency: str = "EGP"
     payment_return_url: str = "http://localhost:5174/portal?payment=done"
 
     @property
     def cors_origin_list(self) -> List[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+
+def validate_runtime_settings(settings: Settings) -> None:
+    """Fail fast on unsafe production configuration (called at startup)."""
+    if settings.environment != "production":
+        return
+    weak_secrets = {
+        "",
+        "dev-insecure-secret-change-me",
+        "change-me-long-random-secret",
+        "test-secret-key",
+    }
+    if settings.jwt_secret in weak_secrets or len(settings.jwt_secret) < 32:
+        raise RuntimeError(
+            "JWT_SECRET must be a strong secret (at least 32 characters) in production"
+        )
+    if "*" in settings.cors_origin_list:
+        raise RuntimeError("CORS_ORIGINS must list explicit origins in production")
+    provider = (settings.payment_provider or "").strip().lower()
+    if provider in ("", "mock"):
+        raise RuntimeError("PAYMENT_PROVIDER=mock is not allowed in production")
+    if not (settings.payment_webhook_secret or "").strip():
+        raise RuntimeError("PAYMENT_WEBHOOK_SECRET must be set in production")
 
 
 @lru_cache

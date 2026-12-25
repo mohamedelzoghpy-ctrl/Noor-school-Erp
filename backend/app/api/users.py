@@ -15,6 +15,7 @@ from app.models import Permission, Role, RolePermission, User
 from app.schemas.common import Message, Page
 from app.schemas.users import RoleOut, UserCreate, UserOut, UserUpdate
 from app.services.audit import record_audit, snapshot
+from app.services.sessions import revoke_all_sessions
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -97,12 +98,31 @@ def set_role_permissions(
     if role is None or role.school_id != user.school_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الدور غير موجود")
     perms = {p.code: p for p in db.scalars(select(Permission)).all()}
+    before = sorted(
+        db.execute(
+            select(Permission.code)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .where(RolePermission.role_id == role_id)
+        ).scalars().all()
+    )
     # clear existing
     db.execute(sa_delete(RolePermission).where(RolePermission.role_id == role_id))
-    for code in payload:
+    granted: list[str] = []
+    for code in dict.fromkeys(payload):
         p = perms.get(code)
         if p is not None:
             db.add(RolePermission(role_id=role_id, permission_id=p.id))
+            granted.append(code)
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="update_permissions",
+        entity="role",
+        entity_id=str(role.id),
+        before={"permissions": before},
+        after={"permissions": sorted(granted)},
+    )
     db.commit()
     return Message(detail="تم تحديث صلاحيات الدور")
 
@@ -177,13 +197,25 @@ def update_user(
         _validate_role(db, user.school_id, data["role_id"])
 
     before = snapshot(target, ["full_name", "email", "phone", "role_id", "is_active"])
+    password_changed = False
     if "password" in data:
         password = data.pop("password")
         if password:
             target.password_hash = hash_password(password)
+            target.must_change_password = True
+            password_changed = True
 
+    was_active = target.is_active
     for field, value in data.items():
         setattr(target, field, value)
+
+    after = snapshot(target, ["full_name", "email", "phone", "role_id", "is_active"])
+    if password_changed:
+        after["password_changed"] = True
+    # An admin password reset or deactivation ends every existing session
+    # (and keeps them revoked if the account is later re-activated).
+    if password_changed or (was_active and not target.is_active):
+        revoke_all_sessions(db, target)
 
     record_audit(
         db,
@@ -193,7 +225,7 @@ def update_user(
         entity="user",
         entity_id=str(target.id),
         before=before,
-        after=snapshot(target, ["full_name", "email", "phone", "role_id", "is_active"]),
+        after=after,
     )
     db.commit()
     db.refresh(target)

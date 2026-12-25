@@ -15,7 +15,7 @@ class BootstrapRequest(BaseModel):
     school_name: str = Field(min_length=2, max_length=200)
     school_code: str = Field(min_length=2, max_length=50, pattern=r"^[A-Za-z0-9_-]+$")
     admin_username: str = Field(min_length=3, max_length=80)
-    admin_password: str = Field(min_length=6, max_length=128)
+    admin_password: str = Field(min_length=8, max_length=128)
     admin_full_name: str = Field(min_length=2, max_length=200)
 
 
@@ -31,6 +31,11 @@ class RefreshRequest(BaseModel):
 
 class LogoutRequest(BaseModel):
     refresh_token: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class TokenPair(BaseModel):

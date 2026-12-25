@@ -24,12 +24,10 @@ from app.api import (
     users,
 )
 from app.api.health import router as health_router
-from app.core.config import get_settings
+from app.core.config import get_settings, validate_runtime_settings
 
 settings = get_settings()
-
-if settings.environment == "production" and settings.jwt_secret == "dev-insecure-secret-change-me":
-    raise RuntimeError("JWT_SECRET must be changed in production")
+validate_runtime_settings(settings)
 
 app = FastAPI(
     title=settings.app_name,

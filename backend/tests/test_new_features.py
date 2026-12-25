@@ -4,7 +4,7 @@ import io
 
 from fastapi.testclient import TestClient
 
-from tests.helpers import bearer, bootstrap
+from tests.helpers import bearer, bootstrap, login_activated
 
 
 def _headers(client: TestClient) -> dict:
@@ -83,8 +83,7 @@ def test_portal_online_payment_mock(client: TestClient) -> None:
     client.post(f"/api/v1/students/{student['id']}/guardians", headers=headers, json={"guardian_id": guardian["id"], "relation": "father", "is_primary": True})
     client.post(f"/api/v1/guardians/{guardian['id']}/portal-account", headers=headers, json={"username": "guardian1", "password": "pass12345"})
     # دخول ولي الأمر
-    from tests.helpers import login
-    gtok = login(client, "guardian1", "pass12345", "NOOR")
+    gtok = login_activated(client, "guardian1", "pass12345", "NOOR")
     gheaders = bearer(gtok["access_token"])
 
     pay = client.post(f"/api/v1/portal/invoices/{inv['id']}/pay-online", headers=gheaders)
@@ -139,8 +138,8 @@ def test_payment_webhook_completes(client: TestClient) -> None:
     guardian = client.post("/api/v1/guardians", headers=headers, json={"full_name": "ولي أمر", "phone": "050"}).json()
     client.post(f"/api/v1/students/{student['id']}/guardians", headers=headers, json={"guardian_id": guardian["id"], "relation": "father", "is_primary": True})
     client.post(f"/api/v1/guardians/{guardian['id']}/portal-account", headers=headers, json={"username": "guardian2", "password": "pass12345"})
-    from tests.helpers import bearer, login
-    gtok = login(client, "guardian2", "pass12345", "NOOR")
+    from tests.helpers import bearer
+    gtok = login_activated(client, "guardian2", "pass12345", "NOOR")
     gheaders = bearer(gtok["access_token"])
 
     pay = client.post(f"/api/v1/portal/invoices/{inv['id']}/pay-online", headers=gheaders)
@@ -158,10 +157,10 @@ def test_payment_webhook_completes(client: TestClient) -> None:
 
 def test_role_permissions_protection(client: TestClient) -> None:
     headers = _headers(client)
-    from tests.helpers import bearer, create_user, login
+    from tests.helpers import bearer, create_user
 
     create_user(client, headers, "teacher", "teacher1")
-    tok = login(client, "teacher1", "User@12345", "NOOR")
+    tok = login_activated(client, "teacher1", "User@12345", "NOOR")
     theaders = bearer(tok["access_token"])
 
     roles = client.get("/api/v1/users/roles", headers=headers).json()

@@ -44,6 +44,7 @@ def _encode_token(
     role_code: Optional[str],
     token_type: str,
     expires_delta: timedelta,
+    token_version: int = 0,
 ) -> Tuple[str, str, datetime]:
     settings = get_settings()
     now = datetime.now(timezone.utc)
@@ -54,6 +55,7 @@ def _encode_token(
         "school_id": school_id,
         "role": role_code,
         "type": token_type,
+        "ver": token_version,
         "jti": jti,
         "iat": now,
         "exp": expires_at,
@@ -62,17 +64,31 @@ def _encode_token(
     return token, jti, expires_at
 
 
-def create_access_token(user_id: int, school_id: int, role_code: Optional[str]) -> Tuple[str, str, datetime]:
+def create_access_token(
+    user_id: int, school_id: int, role_code: Optional[str], token_version: int = 0
+) -> Tuple[str, str, datetime]:
     settings = get_settings()
     return _encode_token(
-        user_id, school_id, role_code, "access", timedelta(minutes=settings.access_token_minutes)
+        user_id,
+        school_id,
+        role_code,
+        "access",
+        timedelta(minutes=settings.access_token_minutes),
+        token_version,
     )
 
 
-def create_refresh_token(user_id: int, school_id: int, role_code: Optional[str]) -> Tuple[str, str, datetime]:
+def create_refresh_token(
+    user_id: int, school_id: int, role_code: Optional[str], token_version: int = 0
+) -> Tuple[str, str, datetime]:
     settings = get_settings()
     return _encode_token(
-        user_id, school_id, role_code, "refresh", timedelta(days=settings.refresh_token_days)
+        user_id,
+        school_id,
+        role_code,
+        "refresh",
+        timedelta(days=settings.refresh_token_days),
+        token_version,
     )
 
 

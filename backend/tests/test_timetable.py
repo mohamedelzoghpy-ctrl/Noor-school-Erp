@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from tests.helpers import bearer, create_user, login
+from tests.helpers import bearer, create_user, login_activated
 
 
 def _post(client: TestClient, headers: dict, path: str, body: dict) -> dict:
@@ -188,7 +188,7 @@ def test_teacher_views_but_cannot_manage_timetable(admin: dict, client: TestClie
     headers = admin["headers"]
     data = _setup_dataset(client, headers)
     create_user(client, headers, "teacher", "timetable_teacher")
-    teacher = login(client, "timetable_teacher", "User@12345")
+    teacher = login_activated(client, "timetable_teacher", "User@12345")
     teacher_headers = bearer(teacher["access_token"])
 
     section_id = data["section_a"]["id"]

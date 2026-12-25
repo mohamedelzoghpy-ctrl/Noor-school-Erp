@@ -20,7 +20,7 @@ class Payment(Base):
         ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False, index=True
     )
     amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
-    currency: Mapped[str] = mapped_column(String(10), nullable=False, default="SAR")
+    currency: Mapped[str] = mapped_column(String(10), nullable=False, default="EGP")
     provider: Mapped[str] = mapped_column(String(40), nullable=False, default="mock")
     provider_ref: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, unique=True)
     status: Mapped[str] = mapped_column(

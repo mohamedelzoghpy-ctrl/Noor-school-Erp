@@ -53,10 +53,16 @@ make test          # اختبارات الخادم + بناء الواجهة
 | `0010_performance_indexes` | فهارس إضافية على `students`, `enrollments`, `invoices`, `journal_entries`, `attendance_records`, `grades`, `notifications` |
 | `0011_attachments` | جدول `attachments` لتخزين مرفقات (صور/مستندات) مرتبط بكيان |
 | `0012_payments` | جدول `payments` لدفعات البوابة (مزود mock/webhook): school_id, invoice_id, amount, currency, provider, provider_ref, status, checkout_url, created_at, completed_at, created_by |
+| `0013_token_version` | عمود `users.token_version` لإبطال رموز الوصول فور تسجيل الخروج/تغيير كلمة المرور/إيقاف الحساب |
 
 ## المصادقة والصلاحيات
 
 - تسجيل الدخول: JWT (وصول 30 دقيقة) + Refresh Token (7 أيام، يُدوّر عند الاستخدام ويُلغى عند الخروج).
+- كل توكن يحمل `ver` (نسخة `users.token_version`): تسجيل الخروج، تغيير كلمة المرور، إعادة تعيينها من الإدارة، أو إيقاف الحساب ترفع النسخة فتُرفض كل رموز الوصول القديمة فورًا.
+- إعادة استخدام Refresh Token مُدوَّر (أو ملغى) تُعتبر سرقة محتملة: تُلغى كل جلسات المستخدم وتُرفع نسخته.
+- تغيير كلمة المرور إلزامي للمستخدمين الجدد/حسابات البوابة (`must_change_password`): كل المسارات تُرجع 403 برأس `X-Password-Change-Required: 1` عدا `/auth/me` و`/auth/change-password` و`/auth/logout`. كلمة المرور 8 أحرف على الأقل.
+- حماية من التخمين: بعد 10 محاولات دخول فاشلة لنفس (الحساب + IP) خلال 15 دقيقة تُرجع المحاولات التالية 429 مع `Retry-After`، ويُصفَّر العداد بعد نجاح الدخول. `X-Forwarded-For`/`X-Real-IP` لا يُوثق بهما إلا إذا كان اتصال الوكيل من `TRUSTED_PROXIES` (IPs/CIDRs مفصولة بفواصل).
+- `POST /api/v1/auth/change-password` (`current_password`, `new_password`) يغيّر كلمة المرور ذاتيًا ويُلغي كل الجلسات السابقة ويعيد زوج رموز جديدًا.
 - الصلاحيات بصيغة `module.action`: `users.view/manage`، `academic.view/manage`، `students.view/manage`، `timetable.view/manage`، `attendance.view/manage`، `grades.view/manage`، `fees.view/manage`، `accounting.view/manage`، `staff.view/manage`، `payroll.view/manage`، `transport.view/manage`، `inventory.view/manage`، `reports.view`، `notifications.manage`، `portal.access`.
 - عند أول تشغيل: `GET /api/v1/auth/bootstrap/status` يرجع `needs_setup: true`، ثم `POST /api/v1/auth/bootstrap` ينشئ المدرسة والمدير العام.
 - الأدوار النظامية التي تنشأ مع المدرسة: `admin`، `registrar`، `teacher`، `accountant`، `guardian`.
@@ -66,7 +72,7 @@ make test          # اختبارات الخادم + بناء الواجهة
 
 | المجموعة | المسارات |
 |---|---|
-| المصادقة | `/api/v1/auth/bootstrap/status`, `/bootstrap`, `/login`, `/refresh`, `/logout`, `/me` |
+| المصادقة | `/api/v1/auth/bootstrap/status`, `/bootstrap`, `/login`, `/refresh`, `/logout`, `/change-password`, `/me` |
 | المستخدمون | `/api/v1/users` (قائمة، إنشاء، تعديل)، `/api/v1/users/roles` |
 | الأكاديمي | `/api/v1/academic-years`, `/academic-years/{id}/terms`, `/terms/{id}`, `/grade-levels`, `/sections`, `/subjects` |
 | الطلاب | `/api/v1/students` (بحث وصفحات)، `/students/{id}`, `/students/{id}/guardians`, `/guardians`, `/enrollments` |
@@ -114,10 +120,19 @@ npm run dev
 
 - تم إكمال المراحل 5–8: الموارد البشرية، النقل، المخزون، التقارير (CSV)، الإشعارات، والبوابة. الواجهة في `/hr`، `/transport`، `/inventory`، `/reports`، `/notifications`، `/portal`، مقيّدة بالصلاحيات.
 
+## الأمان والتشغيل
+
+- **فحص الإعدادات عند الإقلاع:** في `ENVIRONMENT=production` يرفض الخادم الإقلاع إذا كان `JWT_SECRET` هو الافتراضي أو أقصر من 32 حرفًا، أو `CORS_ORIGINS` يحتوي `*`، أو `PAYMENT_PROVIDER` يساوي `mock`/فارغًا، أو `PAYMENT_WEBHOOK_SECRET` فارغًا. كذلك ويب هوك المدفوعات يرفض أي طلب إذا كان السر فارغًا في الإنتاج.
+- **المرفقات:** الحد الأقصى للحجم `UPLOAD_MAX_BYTES` (افتراضي 10MB)، والامتدادات المسموحة `UPLOAD_ALLOWED_EXTENSIONS` (افتراضي: pdf, png, jpg/jpeg, gif, webp, doc(x), xls(x), csv, txt). الملفات الأكبر تُرفض بـ 413 وغير المسموحة بـ 415 مع حذف أي ملف جزئي. نوع MIME يُشتق من الامتداد، والتنزيل يتم بـ `Content-Disposition: attachment`.
+- **المصادقة:** راجع قسم «المصادقة والصلاحيات» أعلاه (إبطال الرموز، منع إعادة الاستخدام، تغيير كلمة المرور الإلزامي، حد محاولات الدخول).
+- **مفاتيح البيئة الجديدة:** `TRUSTED_PROXIES`، `UPLOAD_MAX_BYTES`، `UPLOAD_ALLOWED_EXTENSIONS`، `PAYMENT_CURRENCY` (موضحة في `.env.example`).
+
 ## اختبارات التكامل (PostgreSQL)
 
 - اختبارات التكامل (مثل `tests/test_fees_postgres.py`) تُخطى تلقائيًا إذا لم تكن PostgreSQL متاحة.
 - متغيرات البيئة: `ITEST_ADMIN_URL=postgresql+psycopg://school_erp:school_erp@db:5432/postgres`، `ITEST_APP_URL=school_erp_itest`، `ITEST_DB_NAME=school_erp_itest` (الافتراضيات في `tests/conftest.py`).
+- `tests/test_fees_postgres.py` يشمل اختبارات تزامن حقيقية على PostgreSQL: دفع متزامن على نفس الفاتورة (بلا دفع زائد)، إلغاء متزامن (مرة واحدة)، ويب هوك مكرر (تطبيق واحد)، ترقيم فواتير فريد، bootstrap متزامن (مدرسة واحدة)، واعتماد مسير رواتب متزامن (قيد واحد). تعمل تلقائيًا في CI (خدمة `postgres`).
+- اختبارات الـ SQLite السريعة تعطّل `rate_limit` عبر dependency override، لكن عدّاد فشل الدخول يُختبر فعليًا (مع Redis إن توفر).
 
 ### ملاحظات الدرجات
 
@@ -133,7 +148,10 @@ npm run dev
 - بنود الرسوم (`fee_items`) تربط بسنة دراسية وصف أو قسم اختياريًا. خطة الرسوم (`fee_plans`) تجمع بنودًا لصف أو قسم.
 - حذف بند رسوم يعطّله (`is_active = false`) ولا يحذفه، حتى تبقى سطور الفواتير السابقة صالحة، ولا يظهر في القوائم.
 - الفاتورة (`invoices`) لطالب مسجّل في سنة وفصل، بسطور وبنود رسوم. مجموع الأقساط (إن وُجدت) يجب أن يساوي الإجمالي، وإلا يُرفض الطلب بـ 422.
-- الدفع (`POST /invoices/{id}/pay`) يحدّث الأقساط بالترتيب ويُنشئ قيدًا محاسبيًا متوازنًا: مدين صندوق/بنك، دائن ذمة العملاء.
+- الدفع (`POST /invoices/{id}/pay`) يحدّث الأقساط بالترتيب ويُنشئ قيدًا محاسبيًا متوازنًا: مدين صندوق/بنك، دائن ذمة العملاء. الدفع على فاتورة ملغاة يُرفض بـ 409.
+- تزامن آمن: الدفع/الإلغاء/تأكيد الدفع الإلكتروني/اعتماد الرواتب تقفل صفوف الفاتورة والأقساط/المسير بـ `SELECT … FOR UPDATE` (PostgreSQL) قبل أي تعديل. ترقيم الفواتير والقيود (`INV-{year}-{term}-NNNN` و`JRN-NNNNNN`) يُولَّد داخل قفل `pg_advisory_xact_lock` لكل مدرسة فلا تتكرر الأرقام تحت التزامن.
+- تكامل الفاتورة: يجب أن يتبع الفصل السنة الدراسية، وأن يكون بند الرسوم تابعًا لنفس السنة، وأن تنطبق قيوده (الصف/القسم) على تسجيل الطالب، وإلا 422.
+- الفواتير الجماعية: `POST /api/v1/invoices/bulk-from-plan?academic_year_id=&term_id=&fee_plan_id=[&section_id=][&due_date=]` تحترم نطاق الخطة (قسم الخطة أو صفها؛ وطلب قسم مخالف يُرفض 422)، وتتحقق من أهلية كل بند لكل طالب بنفس قواعد الفاتورة الفردية (الأخطاء تُسجَّل لكل طالب في `errors`)، وتتخطى من لديه فاتورة سابقة في الفصل (`skipped`)، و`due_date` يجب ألا يسبق تاريخ اليوم.
 - كل قيد محاسبي (`journal_entries`/`journal_lines`) يجب أن يكون متوازنًا (مجموع المدين = مجموع الدائن) ولا يحتوي صفًا موجبًا في عمودين؛ وإلا يُرفض بـ 422.
 - الصلاحيات: `admin` و`registrar` لإدارة الرسوم، و`accountant` للقيود المحاسبية وعرض الرسوم. المعلم يرى الرسوم فقط.
 - الـUI في `/fees` يدير بنود الرسوم والفواتير والدفع والقيود المحاسبية.

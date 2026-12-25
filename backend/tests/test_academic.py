@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from tests.helpers import bearer, create_user, login
+from tests.helpers import bearer, create_user, login_activated
 
 
 def create_year(client: TestClient, headers: dict, **overrides) -> dict:
@@ -170,7 +170,7 @@ def test_levels_sections_subjects_and_delete_guards(admin: dict, client: TestCli
 
 def test_teacher_reads_but_cannot_manage_academic(admin: dict, client: TestClient) -> None:
     create_user(client, admin["headers"], "teacher", "teacher_academic")
-    teacher = login(client, "teacher_academic", "User@12345")
+    teacher = login_activated(client, "teacher_academic", "User@12345")
     teacher_headers = bearer(teacher["access_token"])
 
     assert client.get("/api/v1/academic-years", headers=teacher_headers).status_code == 200

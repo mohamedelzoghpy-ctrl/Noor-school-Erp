@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.helpers import bearer, create_user, login
+from tests.helpers import bearer, create_user, login_activated
 
 
 def _post(client: TestClient, headers: dict, path: str, body: dict) -> dict:
@@ -233,7 +233,7 @@ def test_attendance_permissions(admin: dict, client: TestClient, classroom: dict
 
     # المعلم يرى ويسجل الحضور
     create_user(client, headers, "teacher", "attendance_teacher")
-    teacher = login(client, "attendance_teacher", "User@12345")
+    teacher = login_activated(client, "attendance_teacher", "User@12345")
     teacher_headers = bearer(teacher["access_token"])
     assert client.get(
         f"/api/v1/attendance?section_id={section_id}&attendance_date=2026-10-05",
@@ -253,7 +253,7 @@ def test_attendance_permissions(admin: dict, client: TestClient, classroom: dict
 
     # المحاسب لا يملك صلاحية الحضور
     create_user(client, headers, "accountant", "attendance_accountant")
-    accountant = login(client, "attendance_accountant", "User@12345")
+    accountant = login_activated(client, "attendance_accountant", "User@12345")
     accountant_headers = bearer(accountant["access_token"])
     assert client.get(
         f"/api/v1/attendance?section_id={section_id}&attendance_date=2026-10-05",
