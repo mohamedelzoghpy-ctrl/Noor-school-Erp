@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
-from typing import Optional
 
 from fastapi import HTTPException, Request, status
 
@@ -14,16 +13,26 @@ _WINDOW = 60
 # fallback in-memory
 _BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 
-
 _REDIS_CLIENT = None
-_REDIS_CHECKED = False
+_REDIS_CHECKED_AT = 0.0
+_REDIS_RETRY_SECONDS = 5.0
+
+
+def _reset_redis_cache() -> None:
+    global _REDIS_CLIENT, _REDIS_CHECKED_AT
+    _REDIS_CLIENT = None
+    _REDIS_CHECKED_AT = 0.0
 
 
 def _redis_client():
-    global _REDIS_CLIENT, _REDIS_CHECKED
-    if _REDIS_CHECKED:
+    global _REDIS_CLIENT, _REDIS_CHECKED_AT
+    now = time.time()
+    # retry periodically instead of caching a permanent failure
+    if _REDIS_CLIENT is None and (now - _REDIS_CHECKED_AT) < _REDIS_RETRY_SECONDS:
+        return None
+    if _REDIS_CLIENT is not None:
         return _REDIS_CLIENT
-    _REDIS_CHECKED = True
+    _REDIS_CHECKED_AT = now
     settings = get_settings()
     url = (settings.redis_url or "").strip()
     if not url:
@@ -41,6 +50,16 @@ def _redis_client():
 
 
 def _client_ip(request: Request) -> str:
+    # handle proxies: prefer forwarded headers
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        # first IP in the list is the original client
+        ip = forwarded.split(",")[0].strip()
+        if ip:
+            return ip
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
     return request.client.host if request.client else "unknown"
 
 
@@ -62,8 +81,8 @@ def rate_limit(request: Request) -> None:
         except HTTPException:
             raise
         except Exception:
-            # fall through to in-memory
-            pass
+            # Redis failed at runtime: reset cache so we retry next time
+            _reset_redis_cache()
 
     now = time.time()
     bucket = _BUCKETS[key]

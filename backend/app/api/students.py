@@ -6,7 +6,13 @@ from typing import Optional
 import csv
 import io
 
+try:
+    import openpyxl
+except Exception:  # pragma: no cover
+    openpyxl = None
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -152,6 +158,26 @@ def create_student(
     db.refresh(student)
     return student
 
+
+@router.get("/students/import-template", response_model=None)
+def download_import_template(user: User = Depends(manage)):
+    """تنزيل نموذج Excel لاستيراد الطلاب."""
+    if openpyxl is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="مكتبة Excel غير متاحة")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "students"
+    headers = ["student_no", "full_name", "birth_date", "gender", "national_id", "status", "admission_date", "notes"]
+    ws.append(headers)
+    ws.append(["S001", "أحمد محمد", "2010-05-01", "male", "1234567890", "active", "2026-09-01", "ملاحظة"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=students_import_template.xlsx"},
+    )
 
 @router.get("/students/{student_id}", response_model=StudentDetail)
 def get_student(
@@ -552,13 +578,33 @@ async def import_students_csv(
     user: User = Depends(manage),
     db: Session = Depends(get_db),
 ) -> dict:
-    """استيراد طلاب من ملف CSV. الأعمدة: student_no,full_name,birth_date,gender,national_id,status,admission_date,notes"""
-    content = (await file.read()).decode("utf-8-sig")
-    reader = csv.DictReader(io.StringIO(content))
+    """استيراد طلاب من ملف CSV أو Excel. الأعمدة: student_no,full_name,birth_date,gender,national_id,status,admission_date,notes"""
+    raw = await file.read()
+    filename = (file.filename or "").lower()
+    rows: list[dict] = []
+    if filename.endswith((".xlsx", ".xls")):
+        if openpyxl is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="مكتبة Excel غير متاحة")
+        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        ws = wb.active
+        header = [str(c.value).strip() if c.value is not None else "" for c in next(ws.iter_rows(min_row=1, max_row=1))]
+        for r in ws.iter_rows(min_row=2, values_only=True):
+            if all(v is None or str(v).strip() == "" for v in r):
+                continue
+            rows.append({header[i]: (r[i] if i < len(r) else None) for i in range(len(header))})
+    else:
+        content = raw.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(content))
+        rows = list(reader)
+
     created = 0
     skipped = 0
     errors: list[dict] = []
-    for idx, row in enumerate(reader, start=2):
+    for idx, row in enumerate(rows, start=2):
+        row = {
+            k: ("" if v is None else (v.strftime("%Y-%m-%d") if hasattr(v, "strftime") else str(v)))
+            for k, v in (row or {}).items()
+        }
         full_name = (row.get("full_name") or "").strip()
         if not full_name:
             errors.append({"row": idx, "error": "اسم الطالب مطلوب"})
@@ -591,3 +637,5 @@ async def import_students_csv(
         created += 1
     db.commit()
     return {"created": created, "skipped": skipped, "errors": errors}
+
+

@@ -96,6 +96,28 @@ export default function Students() {
     }
   };
 
+  const handleDownloadTemplate = async () => {
+    setError(null);
+    try {
+      const access = localStorage.getItem("school_erp_access");
+      const res = await fetch("/api/v1/students/import-template", {
+        headers: access ? { Authorization: `Bearer ${access}` } : {},
+      });
+      if (!res.ok) throw new Error("تعذر تنزيل النموذج");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "students_import_template.xlsx";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تنزيل النموذج");
+    }
+  };
+
   const handleImportFile = async (file: File) => {
     setImporting(true);
     setError(null);
@@ -150,12 +172,19 @@ export default function Students() {
               disabled={importing}
               onClick={() => fileInputRef.current?.click()}
             >
-              {importing ? "جارٍ الاستيراد..." : "استيراد CSV"}
+              {importing ? "جارٍ الاستيراد..." : "استيراد Excel"}
+            </button>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => void handleDownloadTemplate()}
+            >
+              نموذج الاستيراد
             </button>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,text/csv"
+              accept=".xlsx,.xls,.csv"
               style={{ display: "none" }}
               onChange={(e) => {
                 const f = e.target.files?.[0];
