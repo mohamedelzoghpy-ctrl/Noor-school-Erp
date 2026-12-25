@@ -1,0 +1,593 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from typing import Optional
+
+import csv
+import io
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.deps import require_permissions
+from app.db.session import get_db
+from app.models import (
+    AcademicYear,
+    Enrollment,
+    Guardian,
+    Role,
+    Section,
+    Student,
+    StudentGuardian,
+    User,
+)
+from app.core.security import hash_password
+from app.schemas.common import Message, Page
+from app.schemas.students import (
+    EnrollmentCreate,
+    EnrollmentOut,
+    GuardianCreate,
+    GuardianLinkOut,
+    GuardianOut,
+    GuardianPortalAccountCreate,
+    GuardianPortalAccountOut,
+    LinkGuardianRequest,
+    StudentCreate,
+    StudentDetail,
+    StudentOut,
+    StudentUpdate,
+)
+from app.services.audit import record_audit, snapshot
+
+router = APIRouter(tags=["students"])
+
+view = require_permissions("students.view")
+manage = require_permissions("students.manage")
+
+STUDENT_FIELDS = ["student_no", "full_name", "birth_date", "gender", "national_id", "status", "admission_date", "notes"]
+
+
+def _parse_date(value: Optional[str]):
+    value = (value or "").strip()
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _get_student(db: Session, school_id: int, student_id: int) -> Student:
+    student = db.get(Student, student_id)
+    if student is None or student.school_id != school_id or student.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الطالب غير موجود")
+    return student
+
+
+def _commit(db: Session, conflict_detail: str) -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=conflict_detail
+        ) from exc
+
+
+# ================================================================ الطلاب
+@router.get("/students", response_model=Page[StudentOut])
+def list_students(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: Optional[str] = Query(default=None),
+    student_status: Optional[str] = Query(default=None, alias="status"),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Page[StudentOut]:
+    query = select(Student).where(
+        Student.school_id == user.school_id, Student.deleted_at.is_(None)
+    )
+    if search:
+        like = f"%{search}%"
+        query = query.where(
+            or_(
+                Student.full_name.ilike(like),
+                Student.student_no.ilike(like),
+                Student.national_id.ilike(like),
+            )
+        )
+    if student_status:
+        query = query.where(Student.status == student_status)
+
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(
+        query.order_by(Student.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return Page(
+        items=[StudentOut.model_validate(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/students", response_model=StudentOut, status_code=status.HTTP_201_CREATED)
+def create_student(
+    payload: StudentCreate,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> Student:
+    data = payload.model_dump()
+    student_no = (data.pop("student_no") or "").strip() or None
+
+    if student_no:
+        duplicate = db.scalar(
+            select(Student.id).where(
+                Student.school_id == user.school_id, Student.student_no == student_no
+            )
+        )
+        if duplicate:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="رقم الطالب مستخدم بالفعل"
+            )
+
+    student = Student(school_id=user.school_id, student_no=student_no or "pending", **data)
+    db.add(student)
+    db.flush()
+    if not student_no:
+        student.student_no = f"{student.id:06d}"
+
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="create",
+        entity="student",
+        entity_id=str(student.id),
+        after=snapshot(student, STUDENT_FIELDS),
+    )
+    _commit(db, "رقم الطالب مستخدم بالفعل")
+    db.refresh(student)
+    return student
+
+
+@router.get("/students/{student_id}", response_model=StudentDetail)
+def get_student(
+    student_id: int,
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> StudentDetail:
+    student = _get_student(db, user.school_id, student_id)
+    detail = StudentDetail.model_validate(student)
+
+    links = db.execute(
+        select(StudentGuardian, Guardian)
+        .join(Guardian, Guardian.id == StudentGuardian.guardian_id)
+        .where(StudentGuardian.student_id == student.id)
+    ).all()
+    detail.guardians = [
+        GuardianLinkOut(
+            guardian_id=guardian.id,
+            full_name=guardian.full_name,
+            phone=guardian.phone,
+            relation=link.relation,
+            is_primary=link.is_primary,
+        )
+        for link, guardian in links
+    ]
+
+    enrollments = db.scalars(
+        select(Enrollment).where(Enrollment.student_id == student.id).order_by(Enrollment.id.desc())
+    ).all()
+    detail.enrollments = [EnrollmentOut.model_validate(item) for item in enrollments]
+    return detail
+
+
+@router.patch("/students/{student_id}", response_model=StudentOut)
+def update_student(
+    student_id: int,
+    payload: StudentUpdate,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> Student:
+    student = _get_student(db, user.school_id, student_id)
+    data = payload.model_dump(exclude_unset=True)
+
+    if "student_no" in data and data["student_no"] != student.student_no:
+        duplicate = db.scalar(
+            select(Student.id).where(
+                Student.school_id == user.school_id,
+                Student.student_no == data["student_no"],
+                Student.id != student.id,
+            )
+        )
+        if duplicate:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="رقم الطالب مستخدم بالفعل"
+            )
+
+    before = snapshot(student, STUDENT_FIELDS)
+    for field, value in data.items():
+        setattr(student, field, value)
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="update",
+        entity="student",
+        entity_id=str(student.id),
+        before=before,
+        after=snapshot(student, STUDENT_FIELDS),
+    )
+    _commit(db, "رقم الطالب مستخدم بالفعل")
+    db.refresh(student)
+    return student
+
+
+@router.delete("/students/{student_id}", response_model=Message)
+def delete_student(
+    student_id: int,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> Message:
+    student = _get_student(db, user.school_id, student_id)
+    before = snapshot(student, ["student_no", "full_name"])
+    student.deleted_at = datetime.now(timezone.utc)
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="delete",
+        entity="student",
+        entity_id=str(student.id),
+        before=before,
+    )
+    db.commit()
+    return Message(detail="تم حذف الطالب")
+
+
+# ================================================================ أولياء الأمور
+@router.get("/guardians", response_model=Page[GuardianOut])
+def list_guardians(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: Optional[str] = Query(default=None),
+    user: User = Depends(view),
+    db: Session = Depends(get_db),
+) -> Page[GuardianOut]:
+    query = select(Guardian).where(Guardian.school_id == user.school_id)
+    if search:
+        like = f"%{search}%"
+        query = query.where(
+            or_(
+                Guardian.full_name.ilike(like),
+                Guardian.phone.ilike(like),
+                Guardian.national_id.ilike(like),
+            )
+        )
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = db.scalars(
+        query.order_by(Guardian.id.desc()).offset((page - 1) * page_size).limit(page_size)
+    ).all()
+    return Page(
+        items=[GuardianOut.model_validate(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/guardians", response_model=GuardianOut, status_code=status.HTTP_201_CREATED)
+def create_guardian(
+    payload: GuardianCreate,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> Guardian:
+    guardian = Guardian(
+        school_id=user.school_id,
+        full_name=payload.full_name,
+        phone=payload.phone,
+        email=payload.email,
+        national_id=payload.national_id,
+        address=payload.address,
+        occupation=payload.occupation,
+    )
+    db.add(guardian)
+    db.flush()
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="create",
+        entity="guardian",
+        entity_id=str(guardian.id),
+        after=snapshot(guardian, ["full_name", "phone", "email"]),
+    )
+    db.commit()
+    db.refresh(guardian)
+    return guardian
+
+
+@router.post(
+    "/guardians/{guardian_id}/portal-account",
+    response_model=GuardianPortalAccountOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_guardian_portal_account(
+    guardian_id: int,
+    payload: GuardianPortalAccountCreate,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> GuardianPortalAccountOut:
+    """ينشئ حساب بوابة لولي أمر ويربطه به، ليرى أبناءه ودرجاتهم وفواتيرهم."""
+    guardian = db.get(Guardian, guardian_id)
+    if guardian is None or guardian.school_id != user.school_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="ولي الأمر غير موجود"
+        )
+    if guardian.user_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="لولي الأمر حساب بوابة بالفعل"
+        )
+    duplicate = db.scalar(
+        select(User.id).where(
+            User.school_id == user.school_id, User.username == payload.username
+        )
+    )
+    if duplicate:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="اسم المستخدم مستخدم بالفعل"
+        )
+    role = db.scalar(
+        select(Role).where(Role.school_id == user.school_id, Role.code == "guardian")
+    )
+    account = User(
+        school_id=user.school_id,
+        role_id=role.id if role else None,
+        username=payload.username,
+        full_name=payload.full_name or guardian.full_name,
+        email=payload.email or guardian.email,
+        phone=payload.phone or guardian.phone,
+        password_hash=hash_password(payload.password),
+        is_active=True,
+        must_change_password=True,
+        linked_type="guardian",
+        linked_id=guardian.id,
+    )
+    db.add(account)
+    db.flush()
+    guardian.user_id = account.id
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="create_portal_account",
+        entity="guardian",
+        entity_id=str(guardian.id),
+        after={"user_id": account.id, "username": account.username},
+    )
+    _commit(db, "اسم المستخدم مستخدم بالفعل")
+    db.refresh(account)
+    return GuardianPortalAccountOut(
+        user_id=account.id, guardian_id=guardian.id, username=account.username
+    )
+
+
+@router.post(
+    "/students/{student_id}/guardians",
+    response_model=GuardianLinkOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def link_guardian(
+    student_id: int,
+    payload: LinkGuardianRequest,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> GuardianLinkOut:
+    student = _get_student(db, user.school_id, student_id)
+
+    if payload.guardian_id is not None:
+        guardian = db.get(Guardian, payload.guardian_id)
+        if guardian is None or guardian.school_id != user.school_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="ولي الأمر غير موجود"
+            )
+    else:
+        if not payload.full_name or len(payload.full_name.strip()) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="اسم ولي الأمر مطلوب",
+            )
+        guardian = Guardian(
+            school_id=user.school_id,
+            full_name=payload.full_name.strip(),
+            phone=payload.phone,
+            email=payload.email,
+        )
+        db.add(guardian)
+        db.flush()
+
+    existing = db.get(
+        StudentGuardian, {"student_id": student.id, "guardian_id": guardian.id}
+    )
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="ولي الأمر مرتبط بالطالب بالفعل"
+        )
+
+    if payload.is_primary:
+        db.execute(
+            update(StudentGuardian)
+            .where(StudentGuardian.student_id == student.id)
+            .values(is_primary=False)
+        )
+
+    db.add(
+        StudentGuardian(
+            student_id=student.id,
+            guardian_id=guardian.id,
+            relation=payload.relation,
+            is_primary=payload.is_primary,
+        )
+    )
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="link_guardian",
+        entity="student",
+        entity_id=str(student.id),
+        after={"guardian_id": guardian.id, "relation": payload.relation, "is_primary": payload.is_primary},
+    )
+    db.commit()
+    return GuardianLinkOut(
+        guardian_id=guardian.id,
+        full_name=guardian.full_name,
+        phone=guardian.phone,
+        relation=payload.relation,
+        is_primary=payload.is_primary,
+    )
+
+
+@router.delete("/students/{student_id}/guardians/{guardian_id}", response_model=Message)
+def unlink_guardian(
+    student_id: int,
+    guardian_id: int,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> Message:
+    student = _get_student(db, user.school_id, student_id)
+    link = db.get(StudentGuardian, {"student_id": student.id, "guardian_id": guardian_id})
+    if link is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="الرابط غير موجود"
+        )
+    db.delete(link)
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="unlink_guardian",
+        entity="student",
+        entity_id=str(student.id),
+        before={"guardian_id": guardian_id},
+    )
+    db.commit()
+    return Message(detail="تم فصل ولي الأمر عن الطالب")
+
+
+# ================================================================ التسجيل
+@router.post("/enrollments", response_model=EnrollmentOut, status_code=status.HTTP_201_CREATED)
+def create_enrollment(
+    payload: EnrollmentCreate,
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> Enrollment:
+    student = _get_student(db, user.school_id, payload.student_id)
+
+    year = db.get(AcademicYear, payload.academic_year_id)
+    if year is None or year.school_id != user.school_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="السنة الدراسية غير موجودة"
+        )
+
+    if payload.section_id is not None:
+        section = db.get(Section, payload.section_id)
+        if section is None or section.school_id != user.school_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="القسم غير موجود"
+            )
+        if section.academic_year_id != year.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="القسم لا يتبع هذه السنة الدراسية",
+            )
+
+    duplicate = db.scalar(
+        select(Enrollment.id).where(
+            Enrollment.student_id == student.id,
+            Enrollment.academic_year_id == year.id,
+        )
+    )
+    if duplicate:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="الطالب مسجل بالفعل في هذه السنة الدراسية",
+        )
+
+    enrollment = Enrollment(
+        school_id=user.school_id,
+        student_id=student.id,
+        academic_year_id=year.id,
+        section_id=payload.section_id,
+        roll_no=payload.roll_no,
+        status="active",
+    )
+    db.add(enrollment)
+    db.flush()
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="enroll",
+        entity="student",
+        entity_id=str(student.id),
+        after={
+            "academic_year_id": year.id,
+            "section_id": payload.section_id,
+            "roll_no": payload.roll_no,
+        },
+    )
+    _commit(db, "الطالب مسجل بالفعل في هذه السنة الدراسية")
+    db.refresh(enrollment)
+    return enrollment
+
+
+# ================================================================ استيراد جماعي (CSV)
+@router.post("/students/import", status_code=status.HTTP_200_OK)
+async def import_students_csv(
+    file: UploadFile = File(...),
+    user: User = Depends(manage),
+    db: Session = Depends(get_db),
+) -> dict:
+    """استيراد طلاب من ملف CSV. الأعمدة: student_no,full_name,birth_date,gender,national_id,status,admission_date,notes"""
+    content = (await file.read()).decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(content))
+    created = 0
+    skipped = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(reader, start=2):
+        full_name = (row.get("full_name") or "").strip()
+        if not full_name:
+            errors.append({"row": idx, "error": "اسم الطالب مطلوب"})
+            continue
+        student_no = (row.get("student_no") or "").strip() or None
+        if student_no:
+            dup = db.scalar(
+                select(Student.id).where(
+                    Student.school_id == user.school_id, Student.student_no == student_no
+                )
+            )
+            if dup:
+                skipped += 1
+                continue
+        student = Student(
+            school_id=user.school_id,
+            student_no=student_no or "pending",
+            full_name=full_name,
+            birth_date=_parse_date(row.get("birth_date")),
+            gender=(row.get("gender") or "").strip() or None,
+            national_id=(row.get("national_id") or "").strip() or None,
+            status=(row.get("status") or "active").strip() or "active",
+            admission_date=_parse_date(row.get("admission_date")),
+            notes=(row.get("notes") or "").strip() or None,
+        )
+        db.add(student)
+        db.flush()
+        if not student_no:
+            student.student_no = f"{student.id:06d}"
+        created += 1
+    db.commit()
+    return {"created": created, "skipped": skipped, "errors": errors}

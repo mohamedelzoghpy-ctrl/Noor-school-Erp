@@ -1,0 +1,159 @@
+# School ERP
+
+ERP مستقل لإدارة مدرسة (50,000 طالب): الطلاب، الحضور، الدرجات، الرسوم، الموظفون، النقل.
+
+| الجزء | التقنية | المجلد |
+|---|---|---|
+| الخادم | Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16 | [`backend/`](backend/) |
+| الواجهة | React 18, TypeScript, Vite | [`frontend/`](frontend/) |
+| خدمات مساعدة | Redis 7، MinIO (S3) عبر صورة `bitnamilegacy/minio` | `docker-compose.yml` |
+
+## البدء السريع
+
+```bash
+cp .env.example .env      # عدّل كلمات المرور والقيم
+make up                   # بناء وتشغيل كل الخدمات
+```
+
+- الواجهة: http://localhost:5174
+- الـ API: http://localhost:8001
+- توثيق الـ API: http://localhost:8001/docs
+- فحص الصحة: http://localhost:8001/api/v1/health
+- MinIO console: http://localhost:9003 (API على 9002)
+- PostgreSQL من الجهاز: localhost:5433 · Redis: localhost:6380
+
+المنافذ مختارة بعيدة عن منافذ مشاريع أخرى على الجهاز (5432/6379/8000/5173).
+
+عند تشغيل الخادم يُطبَّق الترحيل الأول تلقائيًا (`alembic upgrade head`).
+
+## أوامر شائعة
+
+```bash
+make up            # بناء وتشغيل
+make logs          # متابعة سجلات api و web
+make down          # إيقاف
+make migrate       # تطبيق الترحيلات
+make revision m="اسم"   # ترحيل جديد (autogenerate)
+make test          # اختبارات الخادم + بناء الواجهة
+```
+
+## الترحيلات
+
+| الترحيل | الجداول |
+|---|---|
+| `0001_core` | `schools`, `roles`, `permissions`, `role_permissions`, `users`, `audit_logs` |
+| `0002_auth_tokens` | `refresh_tokens` (رموز تحديث قابلة للإلغاء والتدوير) |
+| `0003_academic_students` | `academic_years`, `terms`, `grade_levels`, `sections`, `subjects`, `guardians`, `students`, `student_guardians`, `enrollments` |
+| `0004_timetable_attendance` | `staff`, `periods`, `timetable_slots`, `attendance_records` (مقسّم حسب السنة الميلادية في PostgreSQL: 10 أقسام 2024–2033) + منح الصلاحيات الجديدة للمدارس القائمة |
+| `0005_grades` | `assessment_categories`, `assessments`, `grades`, `grade_configs`, `term_results` + منح `grades.view/manage` |
+| `0006_drop_entered_by` | حذف عمود `grades.entered_by` غير مستخدم |
+| `0007_fees_accounting` | `fee_items`, `fee_plans`, `fee_plan_items`, `invoices`, `invoice_lines`, `installments`, `journal_entries`, `journal_lines` + منح `fees.*` و`accounting.*` |
+| `0008_invoice_void` | أعمدة `invoices.voided_at/voided_reason` و`journal_entries.invoice_id/reversal_of_id` + تعبئة ربط قيود الدفع القديمة |
+| `0009_staff_transport_inventory_portal` | `staff`, `staff_attendance`, `staff_leaves`, `payroll_runs`, `payroll_items`, `buses`, `transport_routes`, `transport_stops`, `transport_assignments`, `inventory_items`, `inventory_movements`, `notifications`, `notification_templates` (توسيع `alembic_version.version_num` إلى String(40)) |
+| `0010_performance_indexes` | فهارس إضافية على `students`, `enrollments`, `invoices`, `journal_entries`, `attendance_records`, `grades`, `notifications` |
+| `0011_attachments` | جدول `attachments` لتخزين مرفقات (صور/مستندات) مرتبط بكيان |
+| `0012_payments` | جدول `payments` لدفعات البوابة (مزود mock/webhook): school_id, invoice_id, amount, currency, provider, provider_ref, status, checkout_url, created_at, completed_at, created_by |
+
+## المصادقة والصلاحيات
+
+- تسجيل الدخول: JWT (وصول 30 دقيقة) + Refresh Token (7 أيام، يُدوّر عند الاستخدام ويُلغى عند الخروج).
+- الصلاحيات بصيغة `module.action`: `users.view/manage`، `academic.view/manage`، `students.view/manage`، `timetable.view/manage`، `attendance.view/manage`، `grades.view/manage`، `fees.view/manage`، `accounting.view/manage`، `staff.view/manage`، `payroll.view/manage`، `transport.view/manage`، `inventory.view/manage`، `reports.view`، `notifications.manage`، `portal.access`.
+- عند أول تشغيل: `GET /api/v1/auth/bootstrap/status` يرجع `needs_setup: true`، ثم `POST /api/v1/auth/bootstrap` ينشئ المدرسة والمدير العام.
+- الأدوار النظامية التي تنشأ مع المدرسة: `admin`، `registrar`، `teacher`، `accountant`، `guardian`.
+- كل عملية إنشاء/تعديل/حذف تُسجّل في `audit_logs`.
+
+## المسارات الرئيسية
+
+| المجموعة | المسارات |
+|---|---|
+| المصادقة | `/api/v1/auth/bootstrap/status`, `/bootstrap`, `/login`, `/refresh`, `/logout`, `/me` |
+| المستخدمون | `/api/v1/users` (قائمة، إنشاء، تعديل)، `/api/v1/users/roles` |
+| الأكاديمي | `/api/v1/academic-years`, `/academic-years/{id}/terms`, `/terms/{id}`, `/grade-levels`, `/sections`, `/subjects` |
+| الطلاب | `/api/v1/students` (بحث وصفحات)، `/students/{id}`, `/students/{id}/guardians`, `/guardians`, `/enrollments` |
+| المعلمون والحصص | `/api/v1/staff`, `/api/v1/periods` |
+| الجدول | `GET/PUT /api/v1/timetable?section_id=` (استبدال كامل للقسم مع كشف تعارض المعلم) |
+| الحضور | `GET/PUT /api/v1/attendance` (كشف القسم وحفظ جماعي upsert)، `GET /api/v1/attendance/summary` |
+| الرسوم والمحاسبة | `/fee-items`, `/fee-plans`, `/invoices` (و`/invoices/{id}/pay`)، `/journal-entries` |
+| الدرجات | `/terms/{id}/categories`, `/categories/{id}/assessments`, `PUT /assessments/{id}/grades` (رصد جماعي)، `/sections/{id}/grades` (صفيف القسم)، `/grade-configs` (التقديرات)، `/terms/{id}/results/recalculate`, `/terms/{id}/results` (النتائج) |
+| الموارد البشرية | `/api/v1/staff`، `/api/v1/hr/attendance` (كشف وحفظ جماعي)، `/api/v1/hr/leaves`، `/api/v1/hr/payroll-runs` (إنشاء/تعديل/اعتماد/حذف)، الموافقة تنشئ قيدًا محاسبيًا متوازنًا |
+| النقل | `/api/v1/transport/buses`، `/transport/routes` (مع محطات)، `/transport/assignments` (تسجيل طالب في خط) |
+| المخزون | `/api/v1/inventory/items`، `/inventory/movements` (دخول/خروج مع حماية الرصيد) |
+| التقارير | `/api/v1/reports/dashboard`، `/reports/attendance`، `/reports/fees`، `/reports/results`، و`/export` (CSV بترميز UTF-8 مع BOM) |
+| الإشعارات | `/api/v1/notifications`، `/notifications/unread-count`، `/notifications/{id}/read`، `/notifications/read-all` |
+| البوابة | `/api/v1/portal/me`، `/portal/guardians/{id}/portal-account` (إنشاء حساب ولي أمر) |
+
+## بيانات التطوير الحالية
+
+قاعدة التطوير تحتوي مدرسة تجريبية من اختبار التشغيل:
+
+- رمز المدرسة: `NOOR`
+- المدير العام: `admin` / `admin123`
+- معلم تجريبي: `teacher1` / `admin123`
+- محاسب تجريبي: `accountant1` / `admin123`
+
+غيّر كلمات المرور قبل أي استخدام حقيقي.
+
+## التطوير المحلي بدون Docker
+
+```bash
+# الخادم
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+export DATABASE_URL=postgresql+psycopg://school_erp:school_erp@localhost:5433/school_erp
+alembic upgrade head
+uvicorn app.main:app --reload
+
+# الواجهة
+cd frontend
+npm install
+npm run dev
+```
+
+## الخطوة التالية
+
+- تم إكمال المراحل 5–8: الموارد البشرية، النقل، المخزون، التقارير (CSV)، الإشعارات، والبوابة. الواجهة في `/hr`، `/transport`، `/inventory`، `/reports`، `/notifications`، `/portal`، مقيّدة بالصلاحيات.
+
+## اختبارات التكامل (PostgreSQL)
+
+- اختبارات التكامل (مثل `tests/test_fees_postgres.py`) تُخطى تلقائيًا إذا لم تكن PostgreSQL متاحة.
+- متغيرات البيئة: `ITEST_ADMIN_URL=postgresql+psycopg://school_erp:school_erp@db:5432/postgres`، `ITEST_APP_URL=school_erp_itest`، `ITEST_DB_NAME=school_erp_itest` (الافتراضيات في `tests/conftest.py`).
+
+### ملاحظات الدرجات
+
+- الدرجة المرجّحة = مجموع (درجة الطالب × وزن فئته) ÷ مجموع أوزان الفئات التي تحمل درجات للطالب في هذه المادة، ثم تُقرّب إلى رقمين. الفئات الفارغة لا تدخل المقام، فيبقى الطالب بنتيجة مفتوحة وليس متوسطًا مقلوبًا.
+- الحفظ الجماعي للدرجات يُدرج الجديد ويحدّث الموجود؛ الدرجة الأعلى من الدرجة العظمى تُرفض بـ 422.
+- إعادة الحساب تعيد بناء `term_results` بعد رصد درجات أو تغيير فئات/أوزان. عدد النتائج المفتوحة (بلا درجات كاملة) يُرجع في رد الإعادة.
+- حذف تقييم يحذف درجاته أيضًا (لا نسخة سحابية)، والحذف يُسجّل في `audit_logs`.
+- `teacher` يقرأ الدرجات (`grades.view`) فقط؛ إدارة التقييمات والدرجات تحتاج `grades.manage`.
+- الـUI في `/grades` يدير الفئات والتقييمات والرصد وتوزيع التقديرات وإعادة الحساب.
+
+### ملاحظات الرسوم والمحاسبة
+
+- بنود الرسوم (`fee_items`) تربط بسنة دراسية وصف أو قسم اختياريًا. خطة الرسوم (`fee_plans`) تجمع بنودًا لصف أو قسم.
+- حذف بند رسوم يعطّله (`is_active = false`) ولا يحذفه، حتى تبقى سطور الفواتير السابقة صالحة، ولا يظهر في القوائم.
+- الفاتورة (`invoices`) لطالب مسجّل في سنة وفصل، بسطور وبنود رسوم. مجموع الأقساط (إن وُجدت) يجب أن يساوي الإجمالي، وإلا يُرفض الطلب بـ 422.
+- الدفع (`POST /invoices/{id}/pay`) يحدّث الأقساط بالترتيب ويُنشئ قيدًا محاسبيًا متوازنًا: مدين صندوق/بنك، دائن ذمة العملاء.
+- كل قيد محاسبي (`journal_entries`/`journal_lines`) يجب أن يكون متوازنًا (مجموع المدين = مجموع الدائن) ولا يحتوي صفًا موجبًا في عمودين؛ وإلا يُرفض بـ 422.
+- الصلاحيات: `admin` و`registrar` لإدارة الرسوم، و`accountant` للقيود المحاسبية وعرض الرسوم. المعلم يرى الرسوم فقط.
+- الـUI في `/fees` يدير بنود الرسوم والفواتير والدفع والقيود المحاسبية.
+- الإلغاء (`POST /invoices/{id}/void` مع سبب) لا يحذف الفاتورة ولا قيودها؛ يضيف قيدًا معاكسًا متوازنًا لكل قيد دفع (بـ `reversal_of_id`)، يصفّر الأقساط، ويضع الفاتورة `voided`. الإلغاء يتطلب `accounting.manage`، والإلغاء الثاني يُرفض بـ 409. ترحيل `0008_invoice_void` يضيف أعمدة الإلغاء ويربط قيود الدفع القديمة بفواتيرها.
+
+
+### ملاحظات الحضور
+
+- `period_no = 0` يعني الحضور اليومي، وأي رقم أكبر يعني حصة محددة.
+- الحفظ الجماعي upsert: يحدّث السجل الموجود ولا يكرره.
+- يُرفض التاريخ المستقبلي والطالب غير المسجل في القسم بـ 422.
+## ميزات متابعة (مرحلة 9)
+
+- **نسخ احتياطي/استعادة DB:** `school-erp/scripts/backup_db.sh backup|restore` (pg_dump/gzip). متغيرات PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE.
+- **استيراد جماعي للطلاب:** `POST /api/v1/students/import` (CSV) + زر «استيراد CSV» في صفحة الطلاب.
+- **سجل التدقيق (Audit Log):** `GET /api/v1/audit-logs` + صفحة `/audit`.
+- **المرفقات:** `POST/GET/DELETE /api/v1/attachments` (تخزين محلي في `UPLOAD_DIR`).
+- **البريد (SMTP):** إعدادات SMTP_* في `.env`؛ `send_email=true` في إرسال إشعار (BackgroundTasks).
+- **تصدير PDF:** زر «طباعة / PDF» في صفحة التقارير (طباعة المتصفح).
+- **CI/CD:** `.github/workflows/ci.yml` (pytest + build).
+- **مدفوعات إلكترونية (بوابة):** `POST /api/v1/portal/invoices/{id}/pay-online` (مزود `mock` للتطوير) + `POST /api/v1/payments/webhook`.
+- **طابور خلفي (RQ + Redis):** خدمة `worker` في docker-compose; إشعارات البريد تُضاف إلى الطابور عند توفر Redis.
+- **فهارس أداء:** ترحيل `0010_performance_indexes`.

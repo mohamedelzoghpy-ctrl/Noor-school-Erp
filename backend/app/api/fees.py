@@ -1,0 +1,866 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.deps import require_permissions
+from app.db.session import get_db
+from app.models import (
+    AcademicYear,
+    Enrollment,
+    GradeLevel,
+    FeeItem,
+    FeePlan,
+    FeePlanItem,
+    Installment,
+    Invoice,
+    InvoiceLine,
+    JournalEntry,
+    JournalLine,
+    Section,
+    Student,
+    Term,
+    User,
+)
+from app.schemas.fees import (
+    FeeItemCreate,
+    FeeItemOut,
+    FeePlanCreate,
+    FeePlanOut,
+    InvoiceCreate,
+    InvoiceLineOut,
+    InvoiceOut,
+    InvoiceSummaryRow,
+    InstallmentOut,
+    JournalEntryCreate,
+    JournalEntryOut,
+    JournalLineOut,
+    VoidInvoiceRequest,
+    VoidInvoiceResponse,
+)
+from app.schemas.common import Message
+from app.services.audit import record_audit
+
+router = APIRouter(tags=["fees"])
+
+fees_view = require_permissions("fees.view")
+accounting_view = require_permissions("accounting.view")
+manage = require_permissions("fees.manage")
+accounting_manage = require_permissions("accounting.manage")
+
+
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _get_year(db: Session, school_id: int, year_id: int) -> AcademicYear:
+    year = db.get(AcademicYear, year_id)
+    if year is None or year.school_id != school_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="السنة الدراسية غير موجودة")
+    return year
+
+
+def _get_term(db: Session, school_id: int, term_id: int) -> Term:
+    term = db.get(Term, term_id)
+    if term is None or term.school_id != school_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الفصل الدراسي غير موجود")
+    return term
+
+
+def _get_enrollment(db: Session, school_id: int, enrollment_id: int) -> Enrollment:
+    enrollment = db.get(Enrollment, enrollment_id)
+    if enrollment is None or enrollment.school_id != school_id or enrollment.status != "active":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="التسجيل غير موجود")
+    return enrollment
+
+
+def _get_student(db: Session, school_id: int, student_id: int) -> Student:
+    student = db.get(Student, student_id)
+    if student is None or student.school_id != school_id or student.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الطالب غير موجود")
+    return student
+
+
+def _get_invoice(db: Session, school_id: int, invoice_id: int) -> Invoice:
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None or invoice.school_id != school_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الفاتورة غير موجودة")
+    return invoice
+
+
+def _invoice_total(lines: List[InvoiceLine]) -> Decimal:
+    return _money(sum((line.quantity * line.unit_price for line in lines), Decimal("0")))
+
+
+def _paid_total(invoice: Invoice) -> Decimal:
+    return _money(sum((installment.paid_amount for installment in invoice.installments), Decimal("0")))
+
+
+def _recalc_status(invoice: Invoice) -> str:
+    total = _invoice_total(invoice.lines)
+    paid = _paid_total(invoice)
+    if paid <= 0:
+        return "issued"
+    if paid >= total:
+        return "paid"
+    return "partially_paid"
+
+
+def _apply_status(invoice: Invoice) -> None:
+    invoice.status = _recalc_status(invoice)
+
+
+def _next_invoice_number(db: Session, school_id: int, year_id: int, term_id: int) -> str:
+    prefix = f"INV-{year_id}-{term_id}-"
+    last = db.scalar(
+        select(func.max(Invoice.number)).where(
+            Invoice.school_id == school_id, Invoice.number.like(prefix + "%")
+        )
+    )
+    sequence = 1
+    if last:
+        try:
+            sequence = int(last.rsplit("-", 1)[-1]) + 1
+        except ValueError:
+            sequence = 1
+    return f"{prefix}{sequence:04d}"
+
+
+def _next_journal_number(db: Session, school_id: int) -> str:
+    last = db.scalar(
+        select(func.max(JournalEntry.number)).where(JournalEntry.school_id == school_id)
+    )
+    sequence = 1
+    if last:
+        try:
+            sequence = int(last.rsplit("-", 1)[-1]) + 1
+        except ValueError:
+            sequence = 1
+    return f"JRN-{sequence:06d}"
+
+
+# ================================================================ بنود الرسوم
+@router.get("/fee-items", response_model=List[FeeItemOut])
+def list_fee_items(
+    academic_year_id: int = Query(...),
+    user: User = Depends(fees_view),
+    db: Session = Depends(get_db),
+) -> List[FeeItem]:
+    _get_year(db, user.school_id, academic_year_id)
+    return list(
+        db.scalars(
+            select(FeeItem)
+            .where(
+                FeeItem.school_id == user.school_id,
+                FeeItem.academic_year_id == academic_year_id,
+                FeeItem.is_active.is_(True),
+            )
+            .order_by(FeeItem.id)
+        ).all()
+    )
+
+
+@router.delete("/fee-items/{item_id}", response_model=Message)
+def deactivate_fee_item(
+    item_id: int, user: User = Depends(manage), db: Session = Depends(get_db)
+) -> Message:
+    """يُعطّل بند رسوم (لا يحذفه) حتى تبقى سطور الفواتير السابقة صالحة."""
+    item = db.get(FeeItem, item_id)
+    if item is None or item.school_id != user.school_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بند الرسوم غير موجود")
+    if not item.is_active:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="البند معطّل بالفعل")
+    item.is_active = False
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="deactivate",
+        entity="fee_item",
+        entity_id=str(item.id),
+        after={"name": item.name},
+    )
+    db.commit()
+    return Message(detail="تم تعطيل بند الرسوم")
+
+
+@router.post("/fee-items", response_model=FeeItemOut, status_code=status.HTTP_201_CREATED)
+def create_fee_item(
+    payload: FeeItemCreate, user: User = Depends(manage), db: Session = Depends(get_db)
+) -> FeeItem:
+    _get_year(db, user.school_id, payload.academic_year_id)
+    if payload.grade_level_id is not None:
+        level = db.get(GradeLevel, payload.grade_level_id)
+        if level is None or level.school_id != user.school_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الصف غير موجود")
+    if payload.section_id is not None:
+        section = db.get(Section, payload.section_id)
+        if section is None or section.school_id != user.school_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="القسم غير موجود")
+
+    duplicate = db.scalar(
+        select(FeeItem.id).where(
+            FeeItem.school_id == user.school_id,
+            FeeItem.academic_year_id == payload.academic_year_id,
+            FeeItem.name == payload.name,
+        )
+    )
+    if duplicate:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="بند الرسوم موجود بالفعل")
+
+    item = FeeItem(
+        school_id=user.school_id,
+        academic_year_id=payload.academic_year_id,
+        grade_level_id=payload.grade_level_id,
+        section_id=payload.section_id,
+        name=payload.name,
+        amount=payload.amount,
+        is_recurring=payload.is_recurring,
+        description=payload.description,
+    )
+    db.add(item)
+    db.flush()
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="create",
+        entity="fee_item",
+        entity_id=str(item.id),
+        after={"name": item.name, "amount": str(item.amount)},
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="بند الرسوم موجود بالفعل") from exc
+    db.refresh(item)
+    return item
+
+
+# ================================================================ خطط الرسوم
+@router.post("/fee-plans", response_model=FeePlanOut, status_code=status.HTTP_201_CREATED)
+def create_fee_plan(
+    payload: FeePlanCreate, user: User = Depends(manage), db: Session = Depends(get_db)
+) -> FeePlan:
+    _get_year(db, user.school_id, payload.academic_year_id)
+    if payload.grade_level_id is not None:
+        level = db.get(GradeLevel, payload.grade_level_id)
+        if level is None or level.school_id != user.school_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الصف غير موجود")
+    if payload.section_id is not None:
+        section = db.get(Section, payload.section_id)
+        if section is None or section.school_id != user.school_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="القسم غير موجود")
+
+    duplicate = db.scalar(
+        select(FeePlan.id).where(
+            FeePlan.school_id == user.school_id,
+            FeePlan.academic_year_id == payload.academic_year_id,
+            FeePlan.name == payload.name,
+        )
+    )
+    if duplicate:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="خطة الرسوم موجودة بالفعل")
+
+    plan = FeePlan(
+        school_id=user.school_id,
+        academic_year_id=payload.academic_year_id,
+        grade_level_id=payload.grade_level_id,
+        section_id=payload.section_id,
+        name=payload.name,
+    )
+    db.add(plan)
+    db.flush()
+
+    seen_items = set()
+    for entry in payload.items:
+        if entry.fee_item_id in seen_items:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="بند مكرر في الخطة")
+        seen_items.add(entry.fee_item_id)
+        fee_item = db.get(FeeItem, entry.fee_item_id)
+        if fee_item is None or fee_item.school_id != user.school_id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بند الرسوم غير موجود")
+        db.add(FeePlanItem(plan_id=plan.id, fee_item_id=entry.fee_item_id, quantity=entry.quantity))
+
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="create",
+        entity="fee_plan",
+        entity_id=str(plan.id),
+        after={"name": plan.name, "items": len(payload.items)},
+    )
+    db.commit()
+    db.refresh(plan)
+    return plan
+
+
+@router.get("/fee-plans", response_model=List[FeePlanOut])
+def list_fee_plans(
+    academic_year_id: int = Query(...),
+    user: User = Depends(fees_view),
+    db: Session = Depends(get_db),
+) -> List[FeePlan]:
+    _get_year(db, user.school_id, academic_year_id)
+    return list(
+        db.scalars(
+            select(FeePlan)
+            .where(
+                FeePlan.school_id == user.school_id,
+                FeePlan.academic_year_id == academic_year_id,
+            )
+            .order_by(FeePlan.id)
+        ).all()
+    )
+
+
+# ================================================================ الفواتير
+def _build_invoice(
+    db: Session,
+    *,
+    school_id: int,
+    user: User,
+    payload: InvoiceCreate,
+) -> Invoice:
+    _get_year(db, school_id, payload.academic_year_id)
+    _get_term(db, school_id, payload.term_id)
+    _get_student(db, school_id, payload.student_id)
+    enrollment = _get_enrollment(db, school_id, payload.enrollment_id)
+    if enrollment.student_id != payload.student_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="الطالب غير مطابق للتسجيل",
+        )
+    if enrollment.academic_year_id != payload.academic_year_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="التسجيل لا يتبع هذه السنة الدراسية",
+        )
+
+    if payload.due_date < payload.issue_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="تاريخ الاستحقاق لا يمكن أن يكون قبل تاريخ الصرف",
+        )
+
+    existing = db.scalar(
+        select(Invoice.id).where(
+            Invoice.school_id == school_id,
+            Invoice.student_id == payload.student_id,
+            Invoice.academic_year_id == payload.academic_year_id,
+            Invoice.term_id == payload.term_id,
+        )
+    )
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="توجد فاتورة لهذا الطالب في هذا الفصل بالفعل",
+        )
+
+    invoice = Invoice(
+        school_id=school_id,
+        student_id=payload.student_id,
+        enrollment_id=payload.enrollment_id,
+        academic_year_id=payload.academic_year_id,
+        term_id=payload.term_id,
+        number=_next_invoice_number(db, school_id, payload.academic_year_id, payload.term_id),
+        issue_date=payload.issue_date,
+        due_date=payload.due_date,
+        status="issued",
+        notes=payload.notes,
+    )
+    db.add(invoice)
+    db.flush()
+
+    seen_items = set()
+    for line in payload.lines:
+        if line.fee_item_id is not None:
+            if line.fee_item_id in seen_items:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="بند مكرر في الفاتورة",
+                )
+            seen_items.add(line.fee_item_id)
+            fee_item = db.get(FeeItem, line.fee_item_id)
+            if fee_item is None or fee_item.school_id != school_id:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بند الرسوم غير موجود")
+            # إذا كان البند مقيَّدًا بصف أو صف دراسي، تحقق من صلاحية الطالب
+            if fee_item.grade_level_id is not None or fee_item.section_id is not None:
+                section_id = enrollment.section_id
+                level_id = None
+                if section_id is not None:
+                    section = db.get(Section, section_id)
+                    level_id = section.grade_level_id if section else None
+                if fee_item.section_id is not None and fee_item.section_id != section_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail="بند الرسوم لا ينطبق على قسم الطالب",
+                    )
+                if fee_item.grade_level_id is not None and fee_item.grade_level_id != level_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail="بند الرسوم لا ينطبق على صف الطالب",
+                    )
+        invoice.lines.append(
+            InvoiceLine(
+                fee_item_id=line.fee_item_id,
+                description=line.description,
+                quantity=line.quantity,
+                unit_price=line.unit_price,
+            )
+        )
+
+    total = _invoice_total(invoice.lines)
+    if total <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="إجمالي الفاتورة يجب أن يكون أكبر من صفر",
+        )
+
+    if payload.installments:
+        installment_total = sum((item.amount for item in payload.installments), Decimal("0"))
+        if _money(installment_total) != total:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="مجموع الأقساط يجب أن يساوي إجمالي الفاتورة",
+            )
+        for seq, item in enumerate(payload.installments, start=1):
+            if item.due_date < payload.issue_date:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="تاريخ القسط لا يمكن أن يكون قبل تاريخ الصرف",
+                )
+            db.add(
+                Installment(
+                    school_id=school_id,
+                    invoice_id=invoice.id,
+                    seq=seq,
+                    due_date=item.due_date,
+                    amount=item.amount,
+                    paid_amount=Decimal("0"),
+                )
+            )
+
+    record_audit(
+        db,
+        school_id=school_id,
+        user_id=user.id,
+        action="create",
+        entity="invoice",
+        entity_id=str(invoice.id),
+        after={"number": invoice.number, "total": str(total)},
+    )
+    return invoice
+
+
+@router.post("/invoices", response_model=InvoiceOut, status_code=status.HTTP_201_CREATED)
+def create_invoice(
+    payload: InvoiceCreate, user: User = Depends(manage), db: Session = Depends(get_db)
+) -> InvoiceOut:
+    invoice = _build_invoice(db, school_id=user.school_id, user=user, payload=payload)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="تعذر إنشاء الفاتورة") from exc
+    db.refresh(invoice)
+    return _to_out(invoice)
+
+
+def _to_out(invoice: Invoice) -> InvoiceOut:
+    total = _invoice_total(invoice.lines)
+    paid = _paid_total(invoice)
+    return InvoiceOut(
+        id=invoice.id,
+        number=invoice.number,
+        student_id=invoice.student_id,
+        enrollment_id=invoice.enrollment_id,
+        academic_year_id=invoice.academic_year_id,
+        term_id=invoice.term_id,
+        issue_date=invoice.issue_date,
+        due_date=invoice.due_date,
+        status=invoice.status,  # type: ignore[arg-type]
+        notes=invoice.notes,
+        total=total,
+        paid_total=paid,
+        voided_at=invoice.voided_at,
+        voided_reason=invoice.voided_reason,
+        lines=[
+            InvoiceLineOut(
+                id=line.id,
+                fee_item_id=line.fee_item_id,
+                description=line.description,
+                quantity=line.quantity,
+                unit_price=line.unit_price,
+                total=_money(line.quantity * line.unit_price),
+            )
+            for line in invoice.lines
+        ],
+        installments=[
+            InstallmentOut(
+                id=item.id,
+                invoice_id=item.invoice_id,
+                seq=item.seq,
+                due_date=item.due_date,
+                amount=item.amount,
+                paid_amount=item.paid_amount,
+                remaining=_money(item.amount - item.paid_amount),
+            )
+            for item in invoice.installments
+        ],
+    )
+
+
+@router.get("/invoices", response_model=List[InvoiceSummaryRow])
+def list_invoices(
+    academic_year_id: int = Query(...),
+    term_id: Optional[int] = Query(default=None),
+    status_: Optional[str] = Query(default=None, alias="status"),
+    user: User = Depends(fees_view),
+    db: Session = Depends(get_db),
+) -> List[InvoiceSummaryRow]:
+    _get_year(db, user.school_id, academic_year_id)
+    query = (
+        select(Invoice, Student)
+        .join(Student, Student.id == Invoice.student_id)
+        .where(
+            Invoice.school_id == user.school_id,
+            Invoice.academic_year_id == academic_year_id,
+        )
+    )
+    if term_id is not None:
+        query = query.where(Invoice.term_id == term_id)
+    if status_ is not None:
+        query = query.where(Invoice.status == status_)
+
+    rows = db.execute(query.order_by(Invoice.id)).all()
+    result: List[InvoiceSummaryRow] = []
+    for invoice, student in rows:
+        result.append(
+            InvoiceSummaryRow(
+                id=invoice.id,
+                number=invoice.number,
+                student_id=student.id,
+                student_no=student.student_no,
+                full_name=student.full_name,
+                academic_year_id=invoice.academic_year_id,
+                term_id=invoice.term_id,
+                status=invoice.status,  # type: ignore[arg-type]
+                total=_invoice_total(invoice.lines),
+                paid_total=_paid_total(invoice),
+                due_date=invoice.due_date,
+                voided_at=invoice.voided_at,
+                voided_reason=invoice.voided_reason,
+            )
+        )
+    return result
+
+
+@router.get("/invoices/{invoice_id}", response_model=InvoiceOut)
+def get_invoice(
+    invoice_id: int, user: User = Depends(fees_view), db: Session = Depends(get_db)
+) -> InvoiceOut:
+    invoice = _get_invoice(db, user.school_id, invoice_id)
+    db.refresh(invoice)
+    return _to_out(invoice)
+
+
+@router.post("/invoices/{invoice_id}/pay", response_model=InvoiceOut)
+def pay_invoice(
+    invoice_id: int,
+    amount: Optional[Decimal] = Query(default=None, gt=0),
+    method: str = Query(default="cash", max_length=30),
+    user: User = Depends(accounting_manage),
+    db: Session = Depends(get_db),
+) -> InvoiceOut:
+    """يسجّل استلام دفع ويضيف قيدًا محاسبيًا متوازنًا (صندوق/بنك مقابل ذمة).
+
+    إن لم تُمرَّر قيمة، يُحسب المبلغ المتبقي للفاتورة.
+    """
+    invoice = _get_invoice(db, user.school_id, invoice_id)
+    total = _invoice_total(invoice.lines)
+    paid = _paid_total(invoice)
+    remaining = _money(total - paid)
+    if amount is not None and amount > remaining:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="المبلغ أكبر من المبلغ المتبقي",
+        )
+    if amount is None:
+        amount = remaining
+    if amount <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="لا يوجد مبلغ متوقع للدفع",
+        )
+
+    # إن لم توجد أقساط، أنشئ قسطًا واحدًا بقيمة إجمالي الفاتورة
+    if not invoice.installments:
+        db.add(
+            Installment(
+                school_id=user.school_id,
+                invoice_id=invoice.id,
+                seq=1,
+                due_date=invoice.due_date,
+                amount=total,
+                paid_amount=Decimal("0"),
+            )
+        )
+        db.flush()
+        db.refresh(invoice)
+    # اكمل الأقساط بالترتيب حسب تاريخ الاستحقاق
+    installments = sorted(invoice.installments, key=lambda item: (item.due_date, item.seq))
+    to_allocate = amount
+    for item in installments:
+        if to_allocate <= 0:
+            break
+        gap = _money(item.amount - item.paid_amount)
+        if gap <= 0:
+            continue
+        applied = _money(min(gap, to_allocate))
+        item.paid_amount = _money(item.paid_amount + applied)
+        to_allocate = _money(to_allocate - applied)
+
+    _apply_status(invoice)
+
+    # قيد محاسبي متوازن: مدين صندوق/بنك، دائن ذمة طالب
+    entry = JournalEntry(
+        school_id=user.school_id,
+        number=_next_journal_number(db, user.school_id),
+        entry_date=date.today(),
+        kind="payment",
+        memo=f"دفع فاتورة {invoice.number}",
+        invoice_id=invoice.id,
+        lines=[
+            JournalLine(
+                account_code="1000",
+                account_name="صندوق البنك",
+                debit=amount,
+                credit=Decimal("0"),
+            ),
+            JournalLine(
+                account_code="1100",
+                account_name="ذمة العملاء",
+                debit=Decimal("0"),
+                credit=amount,
+            ),
+        ],
+    )
+    db.add(entry)
+    db.flush()
+    _assert_balanced(entry)
+
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="payment",
+        entity="invoice",
+        entity_id=str(invoice.id),
+        after={"amount": str(amount), "method": method, "status": invoice.status},
+    )
+    db.commit()
+    db.refresh(invoice)
+    return _to_out(invoice)
+
+
+def _invoice_payment_entries(
+    db: Session, school_id: int, invoice_id: int
+) -> list[JournalEntry]:
+    """قيود الدفع المرتبطة بالفاتورة."""
+    return list(
+        db.scalars(
+            select(JournalEntry)
+            .where(
+                JournalEntry.school_id == school_id,
+                JournalEntry.invoice_id == invoice_id,
+                JournalEntry.kind == "payment",
+            )
+            .order_by(JournalEntry.id)
+        ).all()
+    )
+
+
+@router.post("/invoices/{invoice_id}/void", response_model=VoidInvoiceResponse)
+def void_invoice(
+    invoice_id: int,
+    payload: VoidInvoiceRequest,
+    user: User = Depends(accounting_manage),
+    db: Session = Depends(get_db),
+) -> VoidInvoiceResponse:
+    """يلغي فاتورة ويعيد قيود دفعها محاسبيًا.
+
+    لا يحذف الفاتورة ولا سطورها ولا أقساطها ولا قيود الدفع الأصلية.
+    يضيف لكل قيد دفع قيدًا معاكسًا متوازنًا (reversal_of_id يشير إلى
+    الأصل) ويصفّر الأقساط ويضع الفاتورة في حالة voided.
+    """
+    invoice = _get_invoice(db, user.school_id, invoice_id)
+    if invoice.voided_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="الفاتورة ملغاة مسبقًا",
+        )
+
+    payments = _invoice_payment_entries(db, user.school_id, invoice.id)
+    reversed_ids: list[int] = []
+    for entry in payments:
+        reversal = JournalEntry(
+            school_id=user.school_id,
+            number=_next_journal_number(db, user.school_id),
+            entry_date=date.today(),
+            kind="reversal",
+            memo=f"إلغاء فاتورة {invoice.number} (عكس {entry.number})",
+            invoice_id=invoice.id,
+            reversal_of_id=entry.id,
+            lines=[
+                JournalLine(
+                    account_code=line.account_code,
+                    account_name=line.account_name,
+                    debit=line.credit,
+                    credit=line.debit,
+                )
+                for line in entry.lines
+            ],
+        )
+        db.add(reversal)
+        db.flush()
+        _assert_balanced(reversal)
+        reversed_ids.append(reversal.id)
+
+    for item in invoice.installments:
+        item.paid_amount = Decimal("0")
+    invoice.status = "voided"
+    invoice.voided_at = datetime.now(timezone.utc)
+    invoice.voided_reason = payload.reason
+
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="void",
+        entity="invoice",
+        entity_id=str(invoice.id),
+        after={
+            "number": invoice.number,
+            "reversed_entries": len(reversed_ids),
+            "reason": payload.reason,
+        },
+    )
+    db.commit()
+    db.refresh(invoice)
+    return VoidInvoiceResponse(invoice=_to_out(invoice), reversed_entry_ids=reversed_ids)
+
+
+def _assert_balanced(entry: JournalEntry) -> None:
+    debit = sum((line.debit for line in entry.lines), Decimal("0"))
+    credit = sum((line.credit for line in entry.lines), Decimal("0"))
+    if _money(debit) != _money(credit):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="القيد المحاسبي غير متوازن: مجموع المدين يساوي مجموع الدائن",
+        )
+    for line in entry.lines:
+        if line.debit > 0 and line.credit > 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="صف القيد لا يمكن أن يكون مدينًا ودائنًا معًا",
+            )
+
+
+@router.post("/journal-entries", response_model=JournalEntryOut, status_code=status.HTTP_201_CREATED)
+def create_journal_entry(
+    payload: JournalEntryCreate,
+    user: User = Depends(accounting_manage),
+    db: Session = Depends(get_db),
+) -> JournalEntryOut:
+    duplicate = db.scalar(
+        select(JournalEntry.id).where(
+            JournalEntry.school_id == user.school_id, JournalEntry.number == payload.number
+        )
+    )
+    if duplicate:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="رقم القيد مستخدم بالفعل")
+
+    lines = [
+        JournalLine(
+            account_code=line.account_code,
+            account_name=line.account_name,
+            debit=line.debit,
+            credit=line.credit,
+        )
+        for line in payload.lines
+    ]
+    entry = JournalEntry(
+        school_id=user.school_id,
+        number=payload.number,
+        entry_date=payload.entry_date,
+        kind=payload.kind,
+        memo=payload.memo,
+        lines=lines,
+    )
+    db.add(entry)
+    db.flush()
+    _assert_balanced(entry)
+
+    record_audit(
+        db,
+        school_id=user.school_id,
+        user_id=user.id,
+        action="create_journal",
+        entity="journal_entry",
+        entity_id=str(entry.id),
+        after={"number": entry.number, "total_debit": str(sum(line.debit for line in lines))},
+    )
+    db.commit()
+    db.refresh(entry)
+    return _journal_out(entry)
+
+
+def _journal_out(entry: JournalEntry) -> JournalEntryOut:
+    return JournalEntryOut(
+        id=entry.id,
+        number=entry.number,
+        entry_date=entry.entry_date,
+        kind=entry.kind,  # type: ignore[arg-type]
+        memo=entry.memo,
+        total_debit=_money(sum((line.debit for line in entry.lines), Decimal("0"))),
+        total_credit=_money(sum((line.credit for line in entry.lines), Decimal("0"))),
+        invoice_id=entry.invoice_id,
+        reversal_of_id=entry.reversal_of_id,
+        lines=[
+            JournalLineOut(
+                id=line.id,
+                account_code=line.account_code,
+                account_name=line.account_name,
+                debit=line.debit,
+                credit=line.credit,
+            )
+            for line in entry.lines
+        ],
+    )
+
+
+@router.get("/journal-entries", response_model=List[JournalEntryOut])
+def list_journal_entries(
+    academic_year_id: Optional[int] = Query(default=None),
+    user: User = Depends(accounting_view),
+    db: Session = Depends(get_db),
+) -> List[JournalEntryOut]:
+    query = select(JournalEntry).where(JournalEntry.school_id == user.school_id)
+    if academic_year_id is not None:
+        # تاريخ الإدخال داخل السنة
+        year = _get_year(db, user.school_id, academic_year_id)
+        query = query.where(
+            JournalEntry.entry_date >= year.start_date,
+            JournalEntry.entry_date <= year.end_date,
+        )
+    entries = list(db.scalars(query.order_by(JournalEntry.id)).all())
+    return [_journal_out(entry) for entry in entries]
