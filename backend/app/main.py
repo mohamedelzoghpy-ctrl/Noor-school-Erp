@@ -30,11 +30,15 @@ settings = get_settings()
 validate_runtime_settings(settings)
 
 API_PREFIX = "/api/v1"
+_IS_PRODUCTION = (settings.environment or "").strip().lower() == "production"
 
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     description="نظام ERP مستقل لإدارة المدرسة — الطلاب، الحضور، الدرجات، الرسوم، الموظفون، النقل، المخزون، التقارير والبوابة.",
+    docs_url=None if _IS_PRODUCTION else "/docs",
+    redoc_url=None if _IS_PRODUCTION else "/redoc",
+    openapi_url=None if _IS_PRODUCTION else "/openapi.json",
 )
 
 app.add_middleware(

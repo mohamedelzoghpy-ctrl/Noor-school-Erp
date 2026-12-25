@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import require_permissions
 from app.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, paginate, paginate_scalars, pagination_headers
+from app.core.time import school_today
 from app.db.session import get_db
 from app.models import (
     AcademicYear,
@@ -303,14 +304,14 @@ def create_fee_plan(
     seen_items = set()
     for entry in payload.items:
         if entry.fee_item_id in seen_items:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="بند مكرر في الخطة")
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="بند مكرر في الخطة")
         seen_items.add(entry.fee_item_id)
         fee_item = db.get(FeeItem, entry.fee_item_id)
         if fee_item is None or fee_item.school_id != user.school_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بند الرسوم غير موجود")
         if fee_item.academic_year_id != payload.academic_year_id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="بند الرسوم لا يتبع السنة الدراسية للخطة",
             )
         db.add(FeePlanItem(plan_id=plan.id, fee_item_id=entry.fee_item_id, quantity=entry.quantity))
@@ -360,25 +361,25 @@ def _build_invoice(
     term = _get_term(db, school_id, payload.term_id)
     if term.academic_year_id != payload.academic_year_id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="الفصل الدراسي لا يتبع هذه السنة الدراسية",
         )
     _get_student(db, school_id, payload.student_id)
     enrollment = _get_enrollment(db, school_id, payload.enrollment_id)
     if enrollment.student_id != payload.student_id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="الطالب غير مطابق للتسجيل",
         )
     if enrollment.academic_year_id != payload.academic_year_id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="التسجيل لا يتبع هذه السنة الدراسية",
         )
 
     if payload.due_date < payload.issue_date:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تاريخ الاستحقاق لا يمكن أن يكون قبل تاريخ الصرف",
         )
 
@@ -416,7 +417,7 @@ def _build_invoice(
         if line.fee_item_id is not None:
             if line.fee_item_id in seen_items:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="بند مكرر في الفاتورة",
                 )
             seen_items.add(line.fee_item_id)
@@ -425,7 +426,7 @@ def _build_invoice(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بند الرسوم غير موجود")
             if fee_item.academic_year_id != payload.academic_year_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="بند الرسوم لا يتبع هذه السنة الدراسية",
                 )
             # إذا كان البند مقيَّدًا بصف أو صف دراسي، تحقق من صلاحية الطالب
@@ -437,12 +438,12 @@ def _build_invoice(
                     level_id = section.grade_level_id if section else None
                 if fee_item.section_id is not None and fee_item.section_id != section_id:
                     raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                         detail="بند الرسوم لا ينطبق على قسم الطالب",
                     )
                 if fee_item.grade_level_id is not None and fee_item.grade_level_id != level_id:
                     raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                         detail="بند الرسوم لا ينطبق على صف الطالب",
                     )
         invoice.lines.append(
@@ -457,7 +458,7 @@ def _build_invoice(
     total = _invoice_total(invoice.lines)
     if total <= 0:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="إجمالي الفاتورة يجب أن يكون أكبر من صفر",
         )
 
@@ -465,13 +466,13 @@ def _build_invoice(
         installment_total = sum((item.amount for item in payload.installments), Decimal("0"))
         if _money(installment_total) != total:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="مجموع الأقساط يجب أن يساوي إجمالي الفاتورة",
             )
         for seq, item in enumerate(payload.installments, start=1):
             if item.due_date < payload.issue_date:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="تاريخ القسط لا يمكن أن يكون قبل تاريخ الصرف",
                 )
             db.add(
@@ -709,14 +710,14 @@ def pay_invoice(
     remaining = _money(total - paid)
     if amount is not None and amount > remaining:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="المبلغ أكبر من المبلغ المتبقي",
         )
     if amount is None:
         amount = remaining
     if amount <= 0:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="لا يوجد مبلغ متوقع للدفع",
         )
 
@@ -753,7 +754,7 @@ def pay_invoice(
     entry = JournalEntry(
         school_id=user.school_id,
         number=next_journal_number(db, user.school_id),
-        entry_date=date.today(),
+        entry_date=school_today(db, user.school_id),
         kind="payment",
         memo=f"دفع فاتورة {invoice.number}",
         invoice_id=invoice.id,
@@ -836,7 +837,7 @@ def void_invoice(
         reversal = JournalEntry(
             school_id=user.school_id,
             number=next_journal_number(db, user.school_id),
-            entry_date=date.today(),
+            entry_date=school_today(db, user.school_id),
             kind="reversal",
             memo=f"إلغاء فاتورة {invoice.number} (عكس {entry.number})",
             invoice_id=invoice.id,
@@ -885,13 +886,13 @@ def _assert_balanced(entry: JournalEntry) -> None:
     credit = sum((line.credit for line in entry.lines), Decimal("0"))
     if _money(debit) != _money(credit):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="القيد المحاسبي غير متوازن: مجموع المدين يساوي مجموع الدائن",
         )
     for line in entry.lines:
         if line.debit > 0 and line.credit > 0:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="صف القيد لا يمكن أن يكون مدينًا ودائنًا معًا",
             )
 
@@ -1029,7 +1030,7 @@ def bulk_invoices_from_plan(
     term = _get_term(db, user.school_id, term_id)
     if term.academic_year_id != academic_year_id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="الفصل الدراسي لا يتبع هذه السنة الدراسية",
         )
     plan = db.get(FeePlan, fee_plan_id)
@@ -1041,13 +1042,13 @@ def bulk_invoices_from_plan(
         ).all()
     )
     if not plan_items:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الخطة لا تحتوي بنودًا")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="الخطة لا تحتوي بنودًا")
 
-    issue_date = date.today()
+    issue_date = school_today(db, user.school_id)
     effective_due_date = due_date or issue_date
     if effective_due_date < issue_date:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تاريخ الاستحقاق لا يمكن أن يكون قبل تاريخ الصرف",
         )
 
@@ -1067,7 +1068,7 @@ def bulk_invoices_from_plan(
         fee_item = loaded_items.get(pi.fee_item_id)
         if fee_item is None or fee_item.academic_year_id != academic_year_id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="الخطة تحتوي بند رسوم غير صالح",
             )
         fee_items[pi.fee_item_id] = fee_item
@@ -1085,7 +1086,7 @@ def bulk_invoices_from_plan(
         section_level_id = target_section.grade_level_id
     if plan.section_id is not None and section_id is not None and plan.section_id != section_id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="خطة الرسوم لا تنطبق على هذا القسم",
         )
     if (
@@ -1095,7 +1096,7 @@ def bulk_invoices_from_plan(
         and plan.grade_level_id != section_level_id
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="خطة الرسوم لا تنطبق على صف هذا القسم",
         )
 

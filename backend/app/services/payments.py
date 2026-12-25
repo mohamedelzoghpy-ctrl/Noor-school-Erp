@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hmac
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.time import school_today
 from app.models import Installment, Invoice, JournalEntry, JournalLine, Payment, User
 from app.services.audit import record_audit
 from app.services.numbering import next_journal_number
@@ -70,14 +71,9 @@ def create_checkout(
 
     provider = (settings.payment_provider or "mock").strip().lower() or "mock"
     ref = f"pay_{uuid.uuid4().hex[:20]}"
+    # mock: the portal completes the payment with an authenticated POST to
+    # /portal/payments/{ref}/mock-complete. Real providers would return their URL here.
     checkout_url = None
-    if provider == "mock":
-        # رابط محلي يكمّل الدفع فورًا عبر endpoint التأكيد (للتجربة بدون مزود خارجي)
-        if settings.environment == "development":
-            checkout_url = f"/api/v1/portal/payments/{ref}/mock-complete"
-    else:
-        # لمزوّد حقيقي: يُتوقع ضبط PAYMENT_API_KEY وإكمال التكامل لاحقًا.
-        checkout_url = None
 
     payment = Payment(
         school_id=school_id,
@@ -194,7 +190,7 @@ def confirm_payment(
     entry = JournalEntry(
         school_id=payment.school_id,
         number=next_journal_number(db, payment.school_id),
-        entry_date=date.today(),
+        entry_date=school_today(db, payment.school_id),
         kind="payment",
         memo=f"دفع إلكتروني فاتورة {invoice.number} ({payment.provider_ref})",
         invoice_id=invoice.id,

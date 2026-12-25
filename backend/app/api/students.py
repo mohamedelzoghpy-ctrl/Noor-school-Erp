@@ -360,7 +360,8 @@ def create_guardian_portal_account(
         )
     duplicate = db.scalar(
         select(User.id).where(
-            User.school_id == user.school_id, User.username == payload.username
+            User.school_id == user.school_id,
+            func.lower(User.username) == payload.username.strip().lower(),
         )
     )
     if duplicate:
@@ -424,7 +425,7 @@ def link_guardian(
     else:
         if not payload.full_name or len(payload.full_name.strip()) < 2:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="اسم ولي الأمر مطلوب",
             )
         guardian = Guardian(
@@ -528,7 +529,7 @@ def create_enrollment(
             )
         if section.academic_year_id != year.id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="القسم لا يتبع هذه السنة الدراسية",
             )
 
@@ -583,13 +584,13 @@ def _iter_import_rows(filename: str, raw: bytes) -> Iterator[dict]:
             content = raw.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="تعذر قراءة ملف CSV؛ تأكد من ترميز UTF-8",
             ) from exc
         reader = csv.DictReader(io.StringIO(content))
         if not reader.fieldnames:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="الملف فارغ أو بلا صف عناوين",
             )
         yield from reader
@@ -601,19 +602,19 @@ def _iter_import_rows(filename: str, raw: bytes) -> Iterator[dict]:
         wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     except Exception as exc:  # noqa: BLE001 - ملف تالف/ليس xlsx
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تعذر قراءة ملف Excel",
         ) from exc
     try:
         ws = wb.active
         if ws is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الملف لا يحتوي أوراقًا"
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="الملف لا يحتوي أوراقًا"
             )
         header_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), None)
         if header_row is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الملف فارغ أو بلا صف عناوين"
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="الملف فارغ أو بلا صف عناوين"
             )
         header = [
             str(value).strip() if value is not None else "" for value in header_row
@@ -717,7 +718,7 @@ async def import_students_csv(
             processed += 1
             if processed > max_rows:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail=f"عدد الصفوف يتجاوز الحد الأقصى ({max_rows})",
                 )
             row = _normalize_import_row(raw_row)
@@ -765,7 +766,7 @@ async def import_students_csv(
     except Exception as exc:  # noqa: BLE001
         db.rollback()
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="فشل استيراد الملف؛ تحقق من البيانات",
         ) from exc
 

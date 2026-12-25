@@ -4,12 +4,12 @@ from datetime import date, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.core.deps import require_permissions
+from app.core.time import school_today
 from app.db.session import get_db
 from app.models import (
     AcademicYear,
@@ -174,11 +174,11 @@ def portal_attendance(
     db: Session = Depends(get_db),
 ) -> PortalAttendanceOut:
     student = _allowed_student(db, user, student_id)
-    end = to_date or date.today()
+    end = to_date or school_today(db, user.school_id)
     start = from_date or (end - timedelta(days=30))
     if end < start:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تاريخ النهاية قبل تاريخ البداية",
         )
     counts = dict(
@@ -290,7 +290,7 @@ def portal_pay_online(
     try:
         payment = create_checkout(db, school_id=user.school_id, invoice=invoice, user=user)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     db.commit()
     db.refresh(payment)
     return {
@@ -302,21 +302,30 @@ def portal_pay_online(
     }
 
 
-@router.get("/payments/{provider_ref}/mock-complete")
+@router.post("/payments/{provider_ref}/mock-complete")
 def portal_mock_complete_payment(
     provider_ref: str,
+    user: User = Depends(access),
     db: Session = Depends(get_db),
-) -> RedirectResponse:
+) -> dict:
+    """إكمال دفع mock للتطوير فقط، عبر POST وبجلسة مالك الدفع."""
     settings = get_settings()
     if settings.environment != "development" or settings.payment_provider != "mock":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="غير متاح")
-    payment = db.scalar(select(Payment).where(Payment.provider_ref == provider_ref))
-    if payment is None:
+    payment = db.scalar(
+        select(Payment).where(
+            Payment.provider_ref == provider_ref,
+            Payment.school_id == user.school_id,
+        )
+    )
+    if payment is None or payment.created_by != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الدفع غير موجود")
     if payment.status != "completed":
         try:
             confirm_payment(db, payment=payment, actor_user_id=payment.created_by)
             db.commit()
         except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    return RedirectResponse(url=settings.payment_return_url, status_code=302)
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+            ) from exc
+    return {"status": payment.status, "payment_id": payment.id}

@@ -211,7 +211,7 @@ def create_movement(
     item = _get_item(db, user.school_id, payload.item_id)
     if payload.movement_type == "out" and payload.quantity > item.stock_qty:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"الرصيد المتاح {item.stock_qty} فقط",
         )
     if payload.student_id is not None:

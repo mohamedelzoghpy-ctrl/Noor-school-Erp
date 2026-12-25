@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.deps import require_permissions
+from app.core.time import school_today
 from app.db.session import get_db
 from app.models import (
     AcademicYear,
@@ -69,7 +70,7 @@ def _check_export_rows(rows: Sequence[object]) -> None:
     limit = get_settings().export_max_rows
     if len(rows) > limit:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"عدد الصفوف يتجاوز الحد الأقصى للتصدير ({limit})؛ ضيّق نطاق التقرير",
         )
 
@@ -167,6 +168,7 @@ def _csv_response(filename: str, headers: Sequence[str], rows: Iterable[Sequence
 
 
 def _fees_totals(db: Session, school_id: int, year_id: Optional[int] = None) -> FeesTotals:
+    today = school_today(db, school_id)
     invoice_filters = [Invoice.school_id == school_id, Invoice.status != "voided"]
     if year_id is not None:
         invoice_filters.append(Invoice.academic_year_id == year_id)
@@ -205,7 +207,7 @@ def _fees_totals(db: Session, school_id: int, year_id: Optional[int] = None) -> 
         .outerjoin(paid_sub, paid_sub.c.invoice_id == Invoice.id)
         .where(
             *invoice_filters,
-            Invoice.due_date < date.today(),
+            Invoice.due_date < today,
             func.coalesce(totals_sub.c.total, 0) > func.coalesce(paid_sub.c.paid, 0),
         )
     ) or 0
@@ -249,7 +251,7 @@ def dashboard(user: User = Depends(view), db: Session = Depends(get_db)) -> Dash
         )
     )
 
-    today = datetime.now(timezone.utc).date()
+    today = school_today(db, user.school_id)
     counts = dict(
         db.execute(
             select(AttendanceRecord.status, func.count())
@@ -291,13 +293,13 @@ def _attendance_rows(
 ) -> List[AttendanceReportRow]:
     if to_date < from_date:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تاريخ النهاية قبل تاريخ البداية",
         )
     max_days = get_settings().report_max_range_days
     if (to_date - from_date).days > max_days:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"نطاق التاريخ يتجاوز الحد الأقصى ({max_days} يومًا)",
         )
     if section_id is not None:
@@ -379,6 +381,7 @@ def _fee_report(db: Session, school_id: int, year_id: int) -> FeeReportOut:
             status_code=status.HTTP_404_NOT_FOUND, detail="السنة الدراسية غير موجودة"
         )
 
+    today = school_today(db, school_id)
     invoice_filters = [
         Invoice.school_id == school_id,
         Invoice.academic_year_id == year_id,
@@ -426,7 +429,7 @@ def _fee_report(db: Session, school_id: int, year_id: int) -> FeeReportOut:
         .outerjoin(invoice_paid, invoice_paid.c.invoice_id == Invoice.id)
         .where(
             *invoice_filters,
-            Invoice.due_date < date.today(),
+            Invoice.due_date < today,
             func.coalesce(inv_totals.c.total, 0) > func.coalesce(invoice_paid.c.paid, 0),
         )
         .distinct()

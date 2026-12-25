@@ -63,7 +63,7 @@ def create_period(
         )
     if payload.start_time and payload.end_time and payload.end_time <= payload.start_time:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="وقت النهاية يجب أن يكون بعد وقت البداية",
         )
 
@@ -150,7 +150,7 @@ def save_timetable(
         if key in seen:
             day_name = DAY_NAMES[slot.day_of_week]
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"تكرار حصتين في نفس الوقت: {day_name} — الحصة {slot.period_no}",
             )
         seen[key] = index

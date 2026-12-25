@@ -346,13 +346,22 @@ export default function Portal() {
                                   setError(null);
                                   void (async () => {
                                     try {
-                                      const res = await apiFetch<{ checkout_url: string | null }>(
-                                        `/portal/invoices/${invoice.id}/pay-online`,
-                                        { method: "POST" },
-                                      );
+                                      const res = await apiFetch<{
+                                        checkout_url: string | null;
+                                        provider: string;
+                                        provider_ref: string;
+                                      }>(`/portal/invoices/${invoice.id}/pay-online`, {
+                                        method: "POST",
+                                      });
                                       if (res.checkout_url) {
                                         window.location.href = res.checkout_url;
-                                      } else {
+                                      } else if (res.provider === "mock") {
+                                        await apiFetch(
+                                          `/portal/payments/${res.provider_ref}/mock-complete`,
+                                          { method: "POST" },
+                                        );
+                                        setPaymentNotice("تم الدفع بنجاح");
+                                        setPaymentRefresh((n) => n + 1);
                                         await loadChildren();
                                       }
                                     } catch (err) {

@@ -105,7 +105,7 @@ def save_sheet(
     today = datetime.now(timezone.utc).date()
     if payload.attendance_date > today:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="لا يمكن تسجيل حضور بتاريخ مستقبلي",
         )
 
@@ -114,7 +114,7 @@ def save_sheet(
     for entry in payload.records:
         if entry.student_id not in eligible_ids:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"الطالب {entry.student_id} غير مسجل في هذا القسم",
             )
 
@@ -206,7 +206,7 @@ def attendance_summary(
     section = _get_section(db, user.school_id, section_id)
     if to_date < from_date:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تاريخ النهاية قبل تاريخ البداية",
         )
 

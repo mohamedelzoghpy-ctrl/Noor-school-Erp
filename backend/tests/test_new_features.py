@@ -90,10 +90,19 @@ def test_portal_online_payment_mock(client: TestClient) -> None:
     assert pay.status_code == 200
     body = pay.json()
     assert body["provider"] == "mock"
-    assert body["checkout_url"]
-    # إكمال الدفع (mock)
-    done = client.get(f"/api/v1/portal/payments/{body['provider_ref']}/mock-complete", follow_redirects=False)
-    assert done.status_code in (302, 307)
+    assert body["checkout_url"] is None
+    # إكمال الدفع (mock) يتطلب POST مع جلسة مالك الدفع
+    assert client.post(f"/api/v1/portal/payments/{body['provider_ref']}/mock-complete").status_code == 401
+    done = client.post(
+        f"/api/v1/portal/payments/{body['provider_ref']}/mock-complete", headers=gheaders
+    )
+    assert done.status_code == 200
+    assert done.json()["status"] == "completed"
+    # إعادة الإكمال آمنة (idempotent)
+    again = client.post(
+        f"/api/v1/portal/payments/{body['provider_ref']}/mock-complete", headers=gheaders
+    )
+    assert again.status_code == 200
     # الفاتورة أصبحت مدفوعة
     inv2 = client.get(f"/api/v1/invoices/{inv['id']}", headers=headers)
     assert inv2.status_code == 200

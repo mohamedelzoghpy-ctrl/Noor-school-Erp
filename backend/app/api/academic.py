@@ -169,7 +169,7 @@ def update_year(
     end = data.get("end_date", year.end_date)
     if end < start:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تاريخ النهاية قبل تاريخ البداية",
         )
 
@@ -320,7 +320,7 @@ def update_term(
     end = data.get("end_date", term.end_date)
     if end < start:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="تاريخ النهاية قبل تاريخ البداية",
         )
 
@@ -692,7 +692,7 @@ def update_subject(
     pass_mark = data.get("pass_mark", float(subject.pass_mark))
     if pass_mark > max_mark:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="درجة النجاح لا يمكن أن تتجاوز الدرجة العظمى",
         )
 

@@ -54,7 +54,6 @@ class Settings(BaseSettings):
     payment_api_key: str = ""
     payment_webhook_secret: str = ""
     payment_currency: str = "EGP"
-    payment_return_url: str = "http://localhost:5174/portal?payment=done"
 
     @property
     def cors_origin_list(self) -> List[str]:

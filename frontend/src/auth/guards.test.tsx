@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "./AuthContext";
-import { RequirePasswordChanged } from "./guards";
+import { RequirePasswordChanged, RequirePermission } from "./guards";
 
 function meResponse(mustChangePassword: boolean, permissions: string[] = ["grades.view"]) {
   return new Response(
@@ -83,5 +83,66 @@ describe("RequirePasswordChanged", () => {
     );
 
     await waitFor(() => expect(screen.getByText("لوحة التحكم")).toBeInTheDocument());
+  });
+});
+
+describe("RequirePermission", () => {
+  it("redirects home when the user lacks the permission", async () => {
+    localStorage.setItem("school_erp_access", "access");
+    localStorage.setItem("school_erp_refresh", "refresh");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => meResponse(false, ["grades.view"])),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/reports"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/" element={<div>الرئيسية</div>} />
+            <Route
+              path="/reports"
+              element={
+                <RequirePermission permission="reports.view">
+                  <div>صفحة التقارير</div>
+                </RequirePermission>
+              }
+            />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("الرئيسية")).toBeInTheDocument();
+    expect(screen.queryByText("صفحة التقارير")).not.toBeInTheDocument();
+  });
+
+  it("renders the page when the user holds the permission", async () => {
+    localStorage.setItem("school_erp_access", "access");
+    localStorage.setItem("school_erp_refresh", "refresh");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => meResponse(false, ["reports.view"])),
+    );
+
+    render(
+      <MemoryRouter initialEntries={["/reports"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/" element={<div>الرئيسية</div>} />
+            <Route
+              path="/reports"
+              element={
+                <RequirePermission permission="reports.view">
+                  <div>صفحة التقارير</div>
+                </RequirePermission>
+              }
+            />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("صفحة التقارير")).toBeInTheDocument();
   });
 });

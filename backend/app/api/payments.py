@@ -21,7 +21,7 @@ def payment_webhook(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="سر التحقق غير صالح")
     provider_ref = payload.get("provider_ref") or payload.get("reference")
     if not provider_ref:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="معرّف الدفع مطلوب")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="معرّف الدفع مطلوب")
     payment = db.scalar(select(Payment).where(Payment.provider_ref == provider_ref))
     if payment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الدفع غير موجود")
@@ -29,5 +29,5 @@ def payment_webhook(
         confirm_payment(db, payment=payment, actor_user_id=None)
         db.commit()
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return {"status": payment.status, "payment_id": payment.id}

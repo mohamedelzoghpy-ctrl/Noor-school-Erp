@@ -39,7 +39,7 @@ from app.schemas.auth import (
 from app.schemas.common import Message
 from app.services.audit import record_audit
 from app.services.numbering import acquire_bootstrap_lock
-from app.services.sessions import revoke_all_sessions
+from app.services.sessions import purge_expired_tokens, revoke_all_sessions
 from app.services.setup import create_school_with_admin
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -51,6 +51,7 @@ _DUMMY_PASSWORD_HASH = hash_password("timing-equalizer-not-a-real-password")
 
 def _issue_tokens(db: Session, user: User) -> TokenPair:
     settings = get_settings()
+    purge_expired_tokens(db, user.id)
     version = user.token_version or 0
     access_token, _, _ = create_access_token(user.id, user.school_id, user.role_code, version)
     refresh_token, jti, expires_at = create_refresh_token(
@@ -151,7 +152,13 @@ def login(
     user = None
     if school is not None:
         user = db.scalar(
-            select(User).where(User.school_id == school.id, User.username == payload.username)
+            select(User)
+            .where(
+                User.school_id == school.id,
+                func.lower(User.username) == payload.username.strip().lower(),
+            )
+            .order_by(User.id)
+            .limit(1)
         )
 
     password_ok = verify_password(
@@ -291,7 +298,7 @@ def change_password(
         )
     if payload.new_password == payload.current_password:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="كلمة المرور الجديدة يجب أن تختلف عن كلمة المرور الحالية",
         )
     user.password_hash = hash_password(payload.new_password)

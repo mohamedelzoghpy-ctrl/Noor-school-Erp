@@ -2,10 +2,19 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import update
+from sqlalchemy import delete, func, update
 from sqlalchemy.orm import Session
 
 from app.models import RefreshToken, User
+
+
+def purge_expired_tokens(db: Session, user_id: int | None = None) -> int:
+    """Delete refresh tokens whose expiry has passed; they can no longer be used."""
+    stmt = delete(RefreshToken).where(RefreshToken.expires_at < func.now())
+    if user_id is not None:
+        stmt = stmt.where(RefreshToken.user_id == user_id)
+    result = db.execute(stmt)
+    return int(result.rowcount or 0)
 
 
 def revoke_all_sessions(db: Session, user: User) -> None:

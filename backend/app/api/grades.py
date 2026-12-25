@@ -283,7 +283,7 @@ def update_assessment(
     pass_mark = data.get("pass_mark", assessment.pass_mark)
     if pass_mark > max_mark:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="درجة النجاح لا يمكن أن تتجاوز الدرجة العظمى",
         )
 
@@ -387,11 +387,11 @@ def save_assessment_grades(
     seen = set()
     for entry in payload.entries:
         if entry.student_id in seen:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="طالب مكرر في الطلب")
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="طالب مكرر في الطلب")
         seen.add(entry.student_id)
         if entry.score is not None and entry.score > assessment.max_mark:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="الدرجة أكبر من الدرجة العظمى للاختبار",
             )
 
@@ -409,7 +409,7 @@ def save_assessment_grades(
         missing = seen - enrolled
         if missing:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="طالب غير مسجل في هذه السنة الدراسية",
             )
 
@@ -586,14 +586,14 @@ def _compute_term_results(
     )
     if not categories:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="لا توجد فئات تقييم لهذا الفصل الدراسي",
         )
 
     assessments = _term_assessments(db, school_id, academic_year_id, term_id)
     if not assessments:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="لا توجد تقييمات لهذا الفصل الدراسي",
         )
 
@@ -724,7 +724,7 @@ def recalculate_results(
     # السنة الافتراضية هي سنة الفصل؛ يُمرَّر المعامل فقط للتحقق التفصيلي
     year_id = academic_year_id or term.academic_year_id
     if year_id != term.academic_year_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الفصل لا يتبع هذه السنة الدراسية")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="الفصل لا يتبع هذه السنة الدراسية")
     academic_year_id = year_id
     updated, incomplete = _compute_term_results(db, user.school_id, academic_year_id, term_id)
     record_audit(

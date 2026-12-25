@@ -40,9 +40,10 @@ const EMPTY_FORM = {
 };
 
 export default function Users() {
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const canView = can("users.view");
   const canManage = can("users.manage");
+  const ownRoleId = me?.role_id ?? null;
 
   const [data, setData] = useState<ApiPage<UserRow> | null>(null);
   const [page, setPage] = useState(1);
@@ -79,11 +80,14 @@ export default function Users() {
     try {
       const list = await apiFetch<Role[]>("/users/roles");
       setRoles(list);
-      setPermRoleId((prev) => (prev === null && list.length ? list[0].id : prev));
+      setPermRoleId((prev) => {
+        if (prev !== null || !list.length) return prev;
+        return (list.find((r) => r.id !== ownRoleId) ?? list[0]).id;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تحميل الأدوار");
     }
-  }, []);
+  }, [ownRoleId]);
 
   const fetchPermissions = useCallback(async () => {
     try {
@@ -194,8 +198,11 @@ export default function Users() {
     }
   };
 
+  const editingOwnRole = permRoleId !== null && permRoleId === ownRoleId;
+  const editingSelf = editingId !== null && editingId === me?.id;
+
   const saveRolePerms = async () => {
-    if (permRoleId === null) return;
+    if (permRoleId === null || editingOwnRole) return;
     setPermBusy(true);
     setError(null);
     setMessage(null);
@@ -296,6 +303,7 @@ export default function Users() {
             <select
               value={form.role_id}
               onChange={(e) => setForm({ ...form, role_id: e.target.value })}
+              disabled={editingSelf}
             >
               <option value="">— بلا دور —</option>
               {roles.map((r) => (
@@ -428,6 +436,11 @@ export default function Users() {
               </select>
             </label>
           </div>
+          {editingOwnRole && (
+            <div className="muted" style={{ marginBottom: 12 }}>
+              لا يمكنك تعديل صلاحيات دورك.
+            </div>
+          )}
           <div
             style={{
               display: "grid",
@@ -444,6 +457,7 @@ export default function Users() {
                   type="checkbox"
                   checked={rolePerms.has(p.code)}
                   onChange={() => togglePerm(p.code)}
+                  disabled={editingOwnRole}
                 />
                 <span style={{ fontSize: 13 }}>
                   {p.name_ar ?? p.code} <span className="muted">({p.code})</span>
@@ -455,7 +469,7 @@ export default function Users() {
             className="btn btn-primary"
             type="button"
             onClick={() => void saveRolePerms()}
-            disabled={permBusy}
+            disabled={permBusy || editingOwnRole}
           >
             {permBusy ? "جارٍ الحفظ..." : "حفظ الصلاحيات"}
           </button>

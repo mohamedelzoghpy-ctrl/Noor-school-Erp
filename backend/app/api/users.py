@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Optional, Set
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete as sa_delete
@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.deps import require_permissions
+from app.core.deps import get_user_permissions, require_permissions
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.models import Permission, Role, RolePermission, User
@@ -21,6 +21,30 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 view = require_permissions("users.view")
 manage = require_permissions("users.manage")
+
+
+def _role_permission_codes(db: Session, role_id: int) -> Set[str]:
+    return set(
+        db.execute(
+            select(Permission.code)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .where(RolePermission.role_id == role_id)
+        ).scalars().all()
+    )
+
+
+def _assert_can_grant(db: Session, actor: User, codes: Set[str]) -> None:
+    """An actor may only grant permissions they already hold (blocks escalation)."""
+    if not codes <= get_user_permissions(db, actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="لا يمكنك منح صلاحية لا تملكها",
+        )
+
+
+def _assert_can_assign_role(db: Session, actor: User, role_id: Optional[int]) -> None:
+    if role_id is not None:
+        _assert_can_grant(db, actor, _role_permission_codes(db, role_id))
 
 
 @router.get("/roles", response_model=List[RoleOut])
@@ -97,14 +121,16 @@ def set_role_permissions(
     role = db.get(Role, role_id)
     if role is None or role.school_id != user.school_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الدور غير موجود")
+    if role.id == user.role_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="لا يمكنك تعديل صلاحيات دورك",
+        )
     perms = {p.code: p for p in db.scalars(select(Permission)).all()}
-    before = sorted(
-        db.execute(
-            select(Permission.code)
-            .join(RolePermission, RolePermission.permission_id == Permission.id)
-            .where(RolePermission.role_id == role_id)
-        ).scalars().all()
-    )
+    before = sorted(_role_permission_codes(db, role_id))
+    _assert_can_grant(db, user, set(before))
+    wanted = [code for code in dict.fromkeys(payload) if code in perms]
+    _assert_can_grant(db, user, set(wanted))
     # clear existing
     db.execute(sa_delete(RolePermission).where(RolePermission.role_id == role_id))
     granted: list[str] = []
@@ -134,9 +160,11 @@ def create_user(
     db: Session = Depends(get_db),
 ) -> UserOut:
     _validate_role(db, user.school_id, payload.role_id)
+    _assert_can_assign_role(db, user, payload.role_id)
     exists = db.scalar(
         select(User.id).where(
-            User.school_id == user.school_id, User.username == payload.username
+            User.school_id == user.school_id,
+            func.lower(User.username) == payload.username.strip().lower(),
         )
     )
     if exists:
@@ -193,8 +221,15 @@ def update_user(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="لا يمكنك إيقاف حسابك"
         )
+    if target.id == user.id and data.get("role_id") != target.role_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="لا يمكنك تغيير دورك"
+        )
+    if target.role_id is not None:
+        _assert_can_grant(db, user, _role_permission_codes(db, target.role_id))
     if "role_id" in data:
         _validate_role(db, user.school_id, data["role_id"])
+        _assert_can_assign_role(db, user, data["role_id"])
 
     before = snapshot(target, ["full_name", "email", "phone", "role_id", "is_active"])
     password_changed = False
@@ -238,5 +273,5 @@ def _validate_role(db: Session, school_id: int, role_id: Optional[int]) -> None:
     role = db.get(Role, role_id)
     if role is None or role.school_id != school_id:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الدور غير صالح"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="الدور غير صالح"
         )

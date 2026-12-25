@@ -380,7 +380,7 @@ def create_assignment(
     )
     if not enrolled:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="الطالب غير مسجل في هذه السنة الدراسية",
         )
     route = _get_route(db, user.school_id, payload.route_id)
@@ -389,7 +389,7 @@ def create_assignment(
         stop = db.get(RouteStop, payload.stop_id)
         if stop is None or stop.route_id != route.id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="المحطة لا تتبع خط النقل المختار",
             )
     duplicate = db.scalar(

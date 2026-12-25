@@ -69,11 +69,11 @@ async def upload_attachment(
     settings = get_settings()
     if not _ENTITY_TYPE_RE.match(entity_type):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="نوع الكيان غير صالح"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="نوع الكيان غير صالح"
         )
     if not _ENTITY_ID_RE.match(entity_id):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="معرّف الكيان غير صالح"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="معرّف الكيان غير صالح"
         )
 
     original_name = Path(file.filename or "").name.strip()[:255]

@@ -16,6 +16,7 @@ from app.core.pagination import (
     paginate_scalars,
     pagination_headers,
 )
+from app.core.time import school_today
 from app.db.session import get_db
 from app.models import (
     JournalEntry,
@@ -138,17 +139,17 @@ def save_staff_attendance(
     db: Session = Depends(get_db),
 ) -> StaffAttendanceSaveResponse:
     """حفظ حضور الموظفين بطلب واحد: إدراج الجديد وتحديث الموجود."""
-    today = datetime.now(timezone.utc).date()
+    today = school_today(db, user.school_id)
     if payload.attendance_date > today:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="لا يمكن تسجيل حضور بتاريخ مستقبلي",
         )
 
     staff_ids = [entry.staff_id for entry in payload.records]
     if len(set(staff_ids)) != len(staff_ids):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="موظف مكرر في الطلب"
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="موظف مكرر في الطلب"
         )
     if staff_ids:
         valid_ids = set(
@@ -161,7 +162,7 @@ def save_staff_attendance(
         unknown = set(staff_ids) - valid_ids
         if unknown:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="موظف غير موجود في المدرسة",
             )
 
@@ -441,7 +442,7 @@ def create_payroll_run(
     )
     if not staff_rows:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="لا يوجد موظفون نشطون لإعداد مسير الرواتب",
         )
 
@@ -509,7 +510,7 @@ def update_payroll_item(
         deductions = item.deductions or Decimal("0")
     if deductions > base:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="الخصومات لا يمكن أن تتجاوز الراتب الأساسي",
         )
     item.base_salary = _money(base)
@@ -554,14 +555,14 @@ def approve_payroll_run(
     total = _money(run.total_net)
     if total <= 0:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="إجمالي صافي الرواتب يجب أن يكون أكبر من صفر",
         )
 
     entry = JournalEntry(
         school_id=user.school_id,
         number=next_journal_number(db, user.school_id),
-        entry_date=date.today(),
+        entry_date=school_today(db, user.school_id),
         kind="payroll",
         memo=f"رواتب {run.month}",
         lines=[

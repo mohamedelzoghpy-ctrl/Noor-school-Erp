@@ -6,7 +6,7 @@ ERP مستقل لإدارة مدرسة (50,000 طالب): الطلاب، الح�
 |---|---|---|
 | الخادم | Python 3.12, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL 16 | [`backend/`](backend/) |
 | الواجهة | React 18, TypeScript, Vite | [`frontend/`](frontend/) |
-| خدمات مساعدة | Redis 7، MinIO (S3) عبر صورة `bitnamilegacy/minio` | `docker-compose.yml` |
+| خدمات مساعدة | Redis 7 (طابور RQ وحد الطلبات) | `docker-compose.yml` |
 
 ## البدء السريع
 
@@ -19,12 +19,23 @@ make up                   # بناء وتشغيل كل الخدمات
 - الـ API: http://localhost:8001
 - توثيق الـ API: http://localhost:8001/docs
 - فحص الصحة: http://localhost:8001/api/v1/health
-- MinIO console: http://localhost:9003 (API على 9002)
 - PostgreSQL من الجهاز: localhost:5433 · Redis: localhost:6380
 
 المنافذ مختارة بعيدة عن منافذ مشاريع أخرى على الجهاز (5432/6379/8000/5173).
 
 عند تشغيل الخادم يُطبَّق الترحيل الأول تلقائيًا (`alembic upgrade head`).
+
+## الإنتاج
+
+```bash
+cp .env.example .env   # اضبط ENVIRONMENT=production وJWT_SECRET قويًا وCORS_ORIGINS صريحًا وPAYMENT_PROVIDER وPAYMENT_WEBHOOK_SECRET
+make -f Makefile up    # للتطوير فقط
+```
+
+- لا تستخدم `docker-compose.yml` في الإنتاج (فيه `--reload` وVite dev).
+- للإنتاج: `docker compose -f docker-compose.prod.yml up -d --build`.
+- الملف الإنتاجي يبني الواجهة (`npm run build`) ويخدمها بـ Nginx، ويمرّر `/api/` إلى الـ API.
+- `/docs` و`/redoc` و`/openapi.json` معطّلة تلقائيًا عند `ENVIRONMENT=production`.
 
 ## أوامر شائعة
 

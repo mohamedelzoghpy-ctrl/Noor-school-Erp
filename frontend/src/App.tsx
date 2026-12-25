@@ -1,7 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { AuthProvider } from "./auth/AuthContext";
-import { PasswordChangedOutlet, RequireAuth } from "./auth/guards";
+import { PasswordChangedOutlet, RequireAuth, RequirePermission } from "./auth/guards";
 import Layout from "./components/Layout";
 import Academic from "./pages/Academic";
 import AuditLogs from "./pages/AuditLogs";
@@ -38,20 +38,118 @@ export default function App() {
             <Route path="change-password" element={<ChangePassword />} />
             <Route element={<PasswordChangedOutlet />}>
               <Route index element={<Dashboard />} />
-              <Route path="students" element={<Students />} />
-              <Route path="academic" element={<Academic />} />
-              <Route path="timetable" element={<Timetable />} />
-              <Route path="attendance" element={<Attendance />} />
-              <Route path="grades" element={<Grades />} />
-              <Route path="fees" element={<Fees />} />
-              <Route path="hr" element={<Hr />} />
-              <Route path="transport" element={<Transport />} />
-              <Route path="users" element={<Users />} />
-              <Route path="inventory" element={<Inventory />} />
-              <Route path="reports" element={<Reports />} />
-              <Route path="audit" element={<AuditLogs />} />
-              <Route path="notifications" element={<Notifications />} />
-              <Route path="portal" element={<Portal />} />
+              <Route
+                path="students"
+                element={
+                  <RequirePermission permission="students.view">
+                    <Students />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="academic"
+                element={
+                  <RequirePermission permission="academic.view">
+                    <Academic />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="timetable"
+                element={
+                  <RequirePermission permission="timetable.view">
+                    <Timetable />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="attendance"
+                element={
+                  <RequirePermission permission="attendance.view">
+                    <Attendance />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="grades"
+                element={
+                  <RequirePermission permission="grades.view">
+                    <Grades />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="fees"
+                element={
+                  <RequirePermission permission="fees.view">
+                    <Fees />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="hr"
+                element={
+                  <RequirePermission permission="staff.view">
+                    <Hr />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="transport"
+                element={
+                  <RequirePermission permission="transport.view">
+                    <Transport />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="users"
+                element={
+                  <RequirePermission permission="users.view">
+                    <Users />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="inventory"
+                element={
+                  <RequirePermission permission="inventory.view">
+                    <Inventory />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="reports"
+                element={
+                  <RequirePermission permission="reports.view">
+                    <Reports />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="audit"
+                element={
+                  <RequirePermission permission="reports.view">
+                    <AuditLogs />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="notifications"
+                element={
+                  <RequirePermission permission="notifications.manage">
+                    <Notifications />
+                  </RequirePermission>
+                }
+              />
+              <Route
+                path="portal"
+                element={
+                  <RequirePermission permission="portal.access">
+                    <Portal />
+                  </RequirePermission>
+                }
+              />
             </Route>
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
