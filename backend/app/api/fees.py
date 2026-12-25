@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import io
 from datetime import date, datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
-from typing import List, Optional
-
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -18,10 +17,10 @@ from app.db.session import get_db
 from app.models import (
     AcademicYear,
     Enrollment,
-    GradeLevel,
     FeeItem,
     FeePlan,
     FeePlanItem,
+    GradeLevel,
     Installment,
     Invoice,
     InvoiceLine,
@@ -33,23 +32,23 @@ from app.models import (
     Term,
     User,
 )
+from app.schemas.common import Message
 from app.schemas.fees import (
     FeeItemCreate,
     FeeItemOut,
     FeePlanCreate,
     FeePlanOut,
+    InstallmentOut,
     InvoiceCreate,
     InvoiceLineOut,
     InvoiceOut,
     InvoiceSummaryRow,
-    InstallmentOut,
     JournalEntryCreate,
     JournalEntryOut,
     JournalLineOut,
     VoidInvoiceRequest,
     VoidInvoiceResponse,
 )
-from app.schemas.common import Message
 from app.services.audit import record_audit
 
 try:

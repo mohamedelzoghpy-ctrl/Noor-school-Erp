@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { apiFetch } from "../api/client";
+import type { ApiPage, Student } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 
 type Dashboard = {
@@ -110,6 +111,8 @@ export default function Reports() {
   const [feesReport, setFeesReport] = useState<FeeReport | null>(null);
   const [attendanceRows, setAttendanceRows] = useState<AttendanceRow[]>([]);
   const [resultReport, setResultReport] = useState<ResultReport | null>(null);
+  const [cardStudents, setCardStudents] = useState<Student[]>([]);
+  const [cardStudentId, setCardStudentId] = useState("");
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -212,6 +215,22 @@ export default function Reports() {
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل نتائج الفصل"));
   }, [termId]);
 
+  useEffect(() => {
+    let active = true;
+    apiFetch<ApiPage<Student>>("/students?page_size=100")
+      .then((page) => {
+        if (!active) return;
+        setCardStudents(page.items);
+        setCardStudentId((current) => current || (page.items[0] ? String(page.items[0].id) : ""));
+      })
+      .catch(() => {
+        // قد لا يملك المستخدم صلاحية عرض الطلاب؛ تبقى بطاقة التقرير معطلة.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   if (!canViewReports) {
     return (
       <div className="card">
@@ -229,9 +248,6 @@ export default function Reports() {
           <h2>التقارير</h2>
           <p className="muted">لوحة الملخص، حضور الطلاب، الرسوم، ونتائج الفصول.</p>
         </div>
-        <button className="btn" type="button" onClick={() => window.print()}>
-          🖨️ طباعة / PDF
-        </button>
       </div>
 
       {error && <div className="error-box">{error}</div>}
@@ -354,8 +370,32 @@ export default function Reports() {
                 <button className="btn" type="button" onClick={() => void downloadExport(`/reports/results/pdf?term_id=${termId}`, `results-${termId}.pdf`)}>
                   PDF نتائج
                 </button>
-                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/report-card/pdf?student_id=1&term_id=${termId}`, `report-card-${termId}.pdf`)}>
-                  PDF بطاقة تقرير (تجريبي)
+                <label className="field" style={{ margin: 0 }}>
+                  <span>طالب بطاقة التقرير</span>
+                  <select
+                    value={cardStudentId}
+                    onChange={(event) => setCardStudentId(event.target.value)}
+                  >
+                    {cardStudents.length === 0 && <option value="">لا يوجد طلاب متاحون</option>}
+                    {cardStudents.map((student) => (
+                      <option key={student.id} value={student.id}>
+                        {student.full_name} ({student.student_no})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={!cardStudentId}
+                  onClick={() =>
+                    void downloadExport(
+                      `/reports/report-card/pdf?student_id=${cardStudentId}&term_id=${termId}`,
+                      `report-card-${cardStudentId}-${termId}.pdf`,
+                    )
+                  }
+                >
+                  PDF بطاقة تقرير الطالب
                 </button>
               </>
             )}

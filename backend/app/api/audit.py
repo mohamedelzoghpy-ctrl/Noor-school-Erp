@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_db, require_permissions as require_permission
+from app.core.deps import get_db
+from app.core.deps import require_permissions as require_permission
 from app.models import AuditLog, User
 
 router = APIRouter(prefix="/audit-logs", tags=["audit"])

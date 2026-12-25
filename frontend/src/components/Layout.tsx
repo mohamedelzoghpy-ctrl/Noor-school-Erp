@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 
 import { useAuth } from "../auth/AuthContext";
+import PrintPreviewButton from "./PrintPreviewButton";
 
 type NavItem = {
   to: string;
@@ -89,9 +90,7 @@ export default function Layout() {
               <span className="muted"> · {me?.role_name ?? "بلا دور"}</span>
             </div>
           </div>
-          <button className="btn btn-ghost" type="button" onClick={() => window.print()} title="طباعة">
-            🖨️ طباعة
-          </button>
+          <PrintPreviewButton className="btn btn-ghost" label="🖨️ طباعة" title="طباعة" />
           <button className="btn btn-ghost" type="button" onClick={() => void handleLogout()}>
             تسجيل الخروج
           </button>

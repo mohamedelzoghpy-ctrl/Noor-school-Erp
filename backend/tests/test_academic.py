@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from tests.helpers import create_user, login, bearer
+from tests.helpers import bearer, create_user, login
 
 
 def create_year(client: TestClient, headers: dict, **overrides) -> dict:

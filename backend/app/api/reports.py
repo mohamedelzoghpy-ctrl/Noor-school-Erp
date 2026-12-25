@@ -3,10 +3,9 @@ from __future__ import annotations
 import csv
 import io
 from datetime import date, datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Dict, List, Optional, Sequence
-
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from typing import Dict, List, Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
@@ -14,12 +13,38 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_permissions
+from app.db.session import get_db
+from app.models import (
+    AcademicYear,
+    AttendanceRecord,
+    Installment,
+    Invoice,
+    InvoiceLine,
+    Section,
+    Staff,
+    Student,
+    Subject,
+    Term,
+    TermResult,
+    User,
+)
+from app.schemas.reports import (
+    AttendanceReportRow,
+    AttendanceToday,
+    DashboardOut,
+    FeeReportOut,
+    FeeReportRow,
+    FeesTotals,
+    ResultReportOut,
+    ResultReportRow,
+    SubjectSummaryRow,
+)
 
 try:
-    import openpyxl
-    from fpdf import FPDF
     import arabic_reshaper
+    import openpyxl
     from bidi.algorithm import get_display
+    from fpdf import FPDF
 except Exception:  # pragma: no cover
     openpyxl = None
     FPDF = None
@@ -71,11 +96,11 @@ def _pdf_table(title: str, headers: list[str], rows: list[list[object]], widths:
     pdf.set_font("Noto", size=9)
     if widths is None:
         widths = [40] * len(headers)
-    for h, w in zip(headers, widths):
+    for h, w in zip(headers, widths, strict=False):
         pdf.cell(w, 8, _ar(h), border=1, align="C")
     pdf.ln()
     for row in rows:
-        for value, w in zip(row, widths):
+        for value, w in zip(row, widths, strict=False):
             pdf.cell(w, 8, _ar(value), border=1, align="C")
         pdf.ln()
     buf = io.BytesIO()
@@ -86,32 +111,7 @@ def _pdf_table(title: str, headers: list[str], rows: list[list[object]], widths:
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{title}.pdf"'},
     )
-from app.db.session import get_db
-from app.models import (
-    AcademicYear,
-    AttendanceRecord,
-    Installment,
-    Invoice,
-    InvoiceLine,
-    Section,
-    Staff,
-    Student,
-    Subject,
-    Term,
-    TermResult,
-    User,
-)
-from app.schemas.reports import (
-    AttendanceReportRow,
-    AttendanceToday,
-    DashboardOut,
-    FeeReportOut,
-    FeeReportRow,
-    FeesTotals,
-    ResultReportOut,
-    ResultReportRow,
-    SubjectSummaryRow,
-)
+
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 

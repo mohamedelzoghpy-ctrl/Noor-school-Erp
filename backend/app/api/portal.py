@@ -30,8 +30,8 @@ from app.schemas.fees import InvoiceSummaryRow
 from app.schemas.portal import (
     PortalAttendanceOut,
     PortalChild,
-    PortalGradesOut,
     PortalGradeRow,
+    PortalGradesOut,
     PortalInvoicesOut,
     PortalMeOut,
 )

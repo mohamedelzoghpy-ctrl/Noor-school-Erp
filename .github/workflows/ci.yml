@@ -28,15 +28,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install deps
-        working-directory: school-erp/backend
+        working-directory: backend
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
       - name: Lint
-        working-directory: school-erp/backend
+        working-directory: backend
         run: ruff check .
       - name: Run tests
-        working-directory: school-erp/backend
+        working-directory: backend
         env:
           DATABASE_URL: postgresql+psycopg://school_erp:school_erp@localhost:5432/school_erp
           ITEST_ADMIN_URL: postgresql+psycopg://school_erp:school_erp@localhost:5432/postgres
@@ -44,7 +44,7 @@ jobs:
           ITEST_DB_NAME: school_erp_itest
           PASSWORD_ITERATIONS: "1000"
           JWT_SECRET: test-secret-key
-        run: python -m pytest tests -q -p no:cacheprovider
+        run: python -m pytest tests --cov=app --cov-report=term-missing --cov-fail-under=80 -p no:cacheprovider
 
   frontend:
     runs-on: ubuntu-latest
@@ -54,7 +54,7 @@ jobs:
         with:
           node-version: "20"
       - name: Install & build
-        working-directory: school-erp/frontend
+        working-directory: frontend
         run: |
           npm ci
           npm run build

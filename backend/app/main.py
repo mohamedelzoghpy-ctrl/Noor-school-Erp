@@ -5,8 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     academic,
-    attendance,
     attachments,
+    attendance,
     audit,
     auth,
     fees,

@@ -5,11 +5,10 @@ import ssl
 from email.message import EmailMessage
 from typing import Optional
 
-from app.core.config import get_settings
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.models import Guardian, Notification, Student, StudentGuardian, User
 
 

@@ -15,13 +15,13 @@ from contextlib import contextmanager
 from typing import Any, Iterator
 
 import pytest
-from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 import app.models  # noqa: F401  (registers all models on Base.metadata)
+from alembic import command
+from alembic.config import Config
 from app.db.session import get_db
 from app.main import app
 from tests.helpers import bearer, bootstrap, login

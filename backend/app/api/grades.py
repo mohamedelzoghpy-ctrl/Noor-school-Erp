@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -20,8 +20,8 @@ from app.models import (
     Section,
     Student,
     Subject,
-    TermResult,
     Term,
+    TermResult,
     User,
 )
 from app.schemas.common import Message
@@ -618,7 +618,7 @@ def _compute_term_results(
     updated = 0
     incomplete = 0
 
-    for enrollment, student in enrollments:
+    for _enrollment, student in enrollments:
         for subject_id in subject_ids:
             subject_assessments = assessments_by_subject.get(subject_id, [])
             if not subject_assessments:
