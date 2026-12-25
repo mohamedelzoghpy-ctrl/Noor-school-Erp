@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { apiFetch } from "../api/client";
+import Pagination from "../components/Pagination";
 import type { Assessment, GradeConfig, GradeSheetRow, Section, Subject, Term } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 
@@ -27,6 +28,7 @@ type ResultsRow = {
 };
 
 const EMPTY_CONFIGS: GradeConfig[] = [];
+const RESULTS_PAGE_SIZE = 50;
 
 export default function Grades() {
   const { can } = useAuth();
@@ -44,6 +46,8 @@ export default function Grades() {
   const [configs, setConfigs] = useState<GradeConfig[]>(EMPTY_CONFIGS);
   const [sheet, setSheet] = useState<GradeSheetRow[]>([]);
   const [results, setResults] = useState<ResultsRow[]>([]);
+  const [resultsPage, setResultsPage] = useState(1);
+  const [resultsTotal, setResultsTotal] = useState(0);
 
   const [categoryName, setCategoryName] = useState("امتحانات");
   const [categoryWeight, setCategoryWeight] = useState("100");
@@ -147,13 +151,20 @@ export default function Grades() {
     [],
   );
 
-  const loadResults = useCallback(async (term: string, year: string) => {
+  const loadResults = useCallback(async (term: string, year: string, page = 1) => {
     setResults([]);
     if (!term || !year) return;
-    const data = await apiFetch<{ rows: ResultsRow[] }>(
-      `/terms/${term}/results?academic_year_id=${year}`,
+    const data = await apiFetch<{
+      rows: ResultsRow[];
+      total: number;
+      page: number;
+      page_size: number;
+    }>(
+      `/terms/${term}/results?academic_year_id=${year}&page=${page}&page_size=${RESULTS_PAGE_SIZE}`,
     );
     setResults(data.rows);
+    setResultsTotal(data.total);
+    setResultsPage(data.page);
   }, []);
 
   useEffect(() => {
@@ -209,16 +220,27 @@ export default function Grades() {
   }, [assessments.map((item) => item.id).join(",")]);
 
   useEffect(() => {
+    setResultsPage(1);
+  }, [termId, yearId]);
+
+  useEffect(() => {
     if (!termId || !yearId) {
       setSheet([]);
       setResults([]);
+      setResultsTotal(0);
       return;
     }
     void loadSheet(sectionId, termId, yearId).catch((err: unknown) =>
       showError(err, "تعذر تحميل صفيف الدرجات"),
     );
-    void loadResults(termId, yearId).catch((err: unknown) => showError(err, "تعذر تحميل النتائج"));
-  }, [termId, yearId, sectionId, loadSheet, loadResults]);
+  }, [termId, yearId, sectionId, loadSheet]);
+
+  useEffect(() => {
+    if (!termId || !yearId) return;
+    void loadResults(termId, yearId, resultsPage).catch((err: unknown) =>
+      showError(err, "تعذر تحميل النتائج"),
+    );
+  }, [termId, yearId, resultsPage, loadResults]);
 
   const subjectName = (id: number) => subjects.find((item) => item.id === id)?.name ?? `#${id}`;
 
@@ -358,7 +380,7 @@ export default function Grades() {
         { method: "POST" },
       );
       setMessage(`تمت إعادة الحساب: ${data.updated} نتيجة، ${data.missing_grades} بلا درجات كاملة`);
-      await loadResults(termId, yearId);
+      await loadResults(termId, yearId, 1);
     } catch (err) {
       showError(err, "تعذر إعادة الحساب");
     } finally {
@@ -683,6 +705,12 @@ export default function Grades() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={resultsPage}
+              pageSize={RESULTS_PAGE_SIZE}
+              total={resultsTotal}
+              onPageChange={setResultsPage}
+            />
           </div>
         )}
       </section>

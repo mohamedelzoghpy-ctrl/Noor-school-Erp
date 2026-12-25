@@ -68,6 +68,7 @@ class StockMovement(Base):
     __table_args__ = (
         Index("ix_stock_movements_school_created", "school_id", "created_at"),
         Index("ix_stock_movements_item_id", "item_id"),
+        Index("ix_stock_movements_school_id", "school_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

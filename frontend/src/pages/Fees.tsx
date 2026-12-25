@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { apiFetch } from "../api/client";
+import { apiFetch, apiFetchPage } from "../api/client";
+import Pagination from "../components/Pagination";
 import type {
   FeeItem,
   FeePlan,
@@ -16,6 +17,8 @@ type Student = { id: number; student_no: string; full_name: string };
 
 const money = (value: number | string | null | undefined) =>
   `${Number(value ?? 0).toFixed(2)}`;
+
+const PAGE_SIZE = 20;
 
 const statusLabel: Record<InvoiceSummary["status"], string> = {
   issued: "صادرة",
@@ -38,7 +41,11 @@ export default function Fees() {
   const [feeItems, setFeeItems] = useState<FeeItem[]>([]);
   const [plans, setPlans] = useState<FeePlan[]>([]);
   const [invoices, setInvoices] = useState<InvoiceSummary[]>([]);
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [invoiceTotal, setInvoiceTotal] = useState(0);
   const [journal, setJournal] = useState<JournalEntry[]>([]);
+  const [journalPage, setJournalPage] = useState(1);
+  const [journalTotal, setJournalTotal] = useState(0);
 
   const [itemName, setItemName] = useState("");
   const [itemAmount, setItemAmount] = useState("");
@@ -104,17 +111,27 @@ export default function Fees() {
     [],
   );
 
-  const loadInvoices = useCallback(
-    async (year: string) => {
+  const loadInvoices = useCallback(async (year: string, page = 1) => {
+    if (!year) {
       setInvoices([]);
-      if (!year) return;
-      setInvoices(await apiFetch<InvoiceSummary[]>(`/invoices?academic_year_id=${year}`));
-    },
-    [],
-  );
+      setInvoiceTotal(0);
+      return;
+    }
+    const result = await apiFetchPage<InvoiceSummary[]>(
+      `/invoices?academic_year_id=${year}&page=${page}&page_size=${PAGE_SIZE}`,
+    );
+    setInvoices(result.data);
+    setInvoiceTotal(result.total);
+    setInvoicePage(result.page);
+  }, []);
 
-  const loadJournal = useCallback(async () => {
-    setJournal(await apiFetch<JournalEntry[]>("/journal-entries"));
+  const loadJournal = useCallback(async (page = 1) => {
+    const result = await apiFetchPage<JournalEntry[]>(
+      `/journal-entries?page=${page}&page_size=${PAGE_SIZE}`,
+    );
+    setJournal(result.data);
+    setJournalTotal(result.total);
+    setJournalPage(result.page);
   }, []);
 
   useEffect(() => {
@@ -128,13 +145,23 @@ export default function Fees() {
 
   useEffect(() => {
     if (!yearId) return;
-    void Promise.all([loadFeeItems(yearId), loadPlans(yearId), loadInvoices(yearId), loadStudents()])
+    setInvoicePage(1);
+    void Promise.all([loadFeeItems(yearId), loadPlans(yearId), loadStudents()])
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل البيانات"));
-  }, [yearId, loadFeeItems, loadPlans, loadInvoices, loadStudents]);
+  }, [yearId, loadFeeItems, loadPlans, loadStudents]);
 
   useEffect(() => {
-    void loadJournal().catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل القيود"));
-  }, [loadJournal]);
+    if (!yearId) return;
+    void loadInvoices(yearId, invoicePage).catch(
+      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الفواتير"),
+    );
+  }, [yearId, invoicePage, loadInvoices]);
+
+  useEffect(() => {
+    void loadJournal(journalPage).catch(
+      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل القيود"),
+    );
+  }, [journalPage, loadJournal]);
 
   const addFeeItem = async (event: FormEvent) => {
     event.preventDefault();
@@ -217,7 +244,7 @@ export default function Fees() {
       setInvQuantity("1");
       setInvUnitPrice("");
       setInvDueDate("");
-      await loadInvoices(yearId);
+      await loadInvoices(yearId, invoicePage);
       setMessage("تمت إنشاء الفاتورة");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر إنشاء الفاتورة");
@@ -232,8 +259,8 @@ export default function Fees() {
     setMessage(null);
     try {
       await apiFetch(`/invoices/${invoiceId}/pay`, { method: "POST" });
-      await loadInvoices(yearId);
-      await loadJournal();
+      await loadInvoices(yearId, invoicePage);
+      await loadJournal(journalPage);
       setMessage("تم تسجيل الدفع والقيد المحاسبي");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تسجيل الدفع");
@@ -257,8 +284,8 @@ export default function Fees() {
       });
       setVoidTarget(null);
       setVoidReason("");
-      await loadInvoices(yearId);
-      await loadJournal();
+      await loadInvoices(yearId, invoicePage);
+      await loadJournal(journalPage);
       setMessage(`تم إلغاء الفاتورة ${voidTarget.number} وعكس قيود الدفع`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر إلغاء الفاتورة");
@@ -308,7 +335,7 @@ export default function Fees() {
       });
       setJournalLines([]);
       setJournalMemo("");
-      await loadJournal();
+      await loadJournal(journalPage);
       setMessage("تمت إضافة القيد المحاسبي");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر إضافة القيد");
@@ -629,6 +656,12 @@ export default function Fees() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={invoicePage}
+              pageSize={PAGE_SIZE}
+              total={invoiceTotal}
+              onPageChange={setInvoicePage}
+            />
           </div>
         )}
       </section>
@@ -705,6 +738,12 @@ export default function Fees() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={journalPage}
+              pageSize={PAGE_SIZE}
+              total={journalTotal}
+              onPageChange={setJournalPage}
+            />
           </div>
         )}
       </section>

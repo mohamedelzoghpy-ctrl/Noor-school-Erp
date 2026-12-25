@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import csv
 import io
+import uuid
 from datetime import date, datetime, timezone
-from typing import Optional
+from typing import Iterator, Optional
 
 try:
     import openpyxl
@@ -16,6 +17,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.deps import require_permissions
 from app.core.security import hash_password
 from app.db.session import get_db
@@ -571,70 +573,200 @@ def create_enrollment(
 
 
 # ================================================================ استيراد جماعي (CSV)
+IMPORT_BATCH_SIZE = 500
+
+
+def _iter_import_rows(filename: str, raw: bytes) -> Iterator[dict]:
+    """يبث صفوف ملف الاستيراد (CSV أو XLSX) دون تحميلها كلها في الذاكرة."""
+    if filename.endswith(".csv"):
+        try:
+            content = raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="تعذر قراءة ملف CSV؛ تأكد من ترميز UTF-8",
+            ) from exc
+        reader = csv.DictReader(io.StringIO(content))
+        if not reader.fieldnames:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="الملف فارغ أو بلا صف عناوين",
+            )
+        yield from reader
+        return
+
+    if openpyxl is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="مكتبة Excel غير متاحة")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001 - ملف تالف/ليس xlsx
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="تعذر قراءة ملف Excel",
+        ) from exc
+    try:
+        ws = wb.active
+        if ws is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الملف لا يحتوي أوراقًا"
+            )
+        header_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), None)
+        if header_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="الملف فارغ أو بلا صف عناوين"
+            )
+        header = [
+            str(value).strip() if value is not None else "" for value in header_row
+        ]
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            if all(value is None or str(value).strip() == "" for value in row):
+                continue
+            yield {header[i]: (row[i] if i < len(row) else None) for i in range(len(header))}
+    finally:
+        wb.close()
+
+
+def _normalize_import_row(row: Optional[dict]) -> dict:
+    return {
+        k: ("" if v is None else (v.strftime("%Y-%m-%d") if hasattr(v, "strftime") else str(v)))
+        for k, v in (row or {}).items()
+    }
+
+
 @router.post("/students/import", status_code=status.HTTP_200_OK)
 async def import_students_csv(
     file: UploadFile = File(...),
     user: User = Depends(manage),
     db: Session = Depends(get_db),
 ) -> dict:
-    """استيراد طلاب من ملف CSV أو Excel. الأعمدة: student_no,full_name,birth_date,gender,national_id,status,admission_date,notes"""
-    raw = await file.read()
-    filename = (file.filename or "").lower()
-    rows: list[dict] = []
-    if filename.endswith((".xlsx", ".xls")):
-        if openpyxl is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="مكتبة Excel غير متاحة")
-        wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
-        ws = wb.active
-        header = [str(c.value).strip() if c.value is not None else "" for c in next(ws.iter_rows(min_row=1, max_row=1))]
-        for r in ws.iter_rows(min_row=2, values_only=True):
-            if all(v is None or str(v).strip() == "" for v in r):
-                continue
-            rows.append({header[i]: (r[i] if i < len(r) else None) for i in range(len(header))})
-    else:
-        content = raw.decode("utf-8-sig")
-        reader = csv.DictReader(io.StringIO(content))
-        rows = list(reader)
+    """استيراد طلاب من ملف CSV أو XLSX.
 
+    الأعمدة: student_no,full_name,birth_date,gender,national_id,status,admission_date,notes
+
+    - صيغة .xls القديمة مرفوضة (استخدم .xlsx أو .csv).
+    - الحد الأقصى للحجم `IMPORT_MAX_BYTES` (5MB افتراضيًا) وعدد الصفوف
+      `IMPORT_MAX_ROWS` (5000 افتراضيًا).
+    - تُعالج الصفوف على دفعات (500) باستعلامات وجود مسبقة لكل دفعة،
+      ويُسجَّل الاستيراد في سجل التدقيق.
+    """
+    settings = get_settings()
+    filename = (file.filename or "").strip().lower()
+    if filename.endswith(".xls") and not filename.endswith(".xlsx"):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="صيغة .xls غير مدعومة؛ احفظ الملف بصيغة .xlsx أو .csv",
+        )
+    if not filename.endswith((".csv", ".xlsx")):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="صيغة الملف غير مدعومة؛ المسموح .csv أو .xlsx فقط",
+        )
+
+    max_bytes = settings.import_max_bytes
+    raw = await file.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"حجم الملف يتجاوز الحد الأقصى ({max_bytes} بايت)",
+        )
+
+    max_rows = settings.import_max_rows
     created = 0
     skipped = 0
+    processed = 0
     errors: list[dict] = []
-    for idx, row in enumerate(rows, start=2):
-        row = {
-            k: ("" if v is None else (v.strftime("%Y-%m-%d") if hasattr(v, "strftime") else str(v)))
-            for k, v in (row or {}).items()
-        }
-        full_name = (row.get("full_name") or "").strip()
-        if not full_name:
-            errors.append({"row": idx, "error": "اسم الطالب مطلوب"})
-            continue
-        student_no = (row.get("student_no") or "").strip() or None
-        if student_no:
-            dup = db.scalar(
-                select(Student.id).where(
-                    Student.school_id == user.school_id, Student.student_no == student_no
+
+    def flush_batch(batch: list[tuple[int, Student, bool]]) -> None:
+        nonlocal created, skipped
+        if not batch:
+            return
+        numbers = [student.student_no for _, student, generated in batch if not generated]
+        existing: set[str] = set()
+        if numbers:
+            for start in range(0, len(numbers), 500):
+                chunk = numbers[start : start + 500]
+                existing.update(
+                    db.scalars(
+                        select(Student.student_no).where(
+                            Student.school_id == user.school_id,
+                            Student.student_no.in_(chunk),
+                        )
+                    ).all()
                 )
-            )
-            if dup:
-                skipped += 1
-                continue
-        student = Student(
-            school_id=user.school_id,
-            student_no=student_no or "pending",
-            full_name=full_name,
-            birth_date=_parse_date(row.get("birth_date")),
-            gender=(row.get("gender") or "").strip() or None,
-            national_id=(row.get("national_id") or "").strip() or None,
-            status=(row.get("status") or "active").strip() or "active",
-            admission_date=_parse_date(row.get("admission_date")),
-            notes=(row.get("notes") or "").strip() or None,
-        )
-        db.add(student)
+        seen_in_batch: set[str] = set()
+        pending: list[tuple[Student, bool]] = []
+        for _idx, student, generated in batch:
+            if not generated:
+                if student.student_no in existing or student.student_no in seen_in_batch:
+                    skipped += 1
+                    continue
+                seen_in_batch.add(student.student_no)
+            db.add(student)
+            pending.append((student, generated))
+        if not pending:
+            return
         db.flush()
-        if not student_no:
-            student.student_no = f"{student.id:06d}"
-        created += 1
-    db.commit()
+        for student, generated in pending:
+            if generated:
+                student.student_no = f"{student.id:06d}"
+        created += len(pending)
+
+    batch: list[tuple[int, Student, bool]] = []
+    try:
+        for idx, raw_row in enumerate(_iter_import_rows(filename, raw), start=2):
+            processed += 1
+            if processed > max_rows:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"عدد الصفوف يتجاوز الحد الأقصى ({max_rows})",
+                )
+            row = _normalize_import_row(raw_row)
+            full_name = (row.get("full_name") or "").strip()
+            if not full_name:
+                errors.append({"row": idx, "error": "اسم الطالب مطلوب"})
+                continue
+            student_no = (row.get("student_no") or "").strip() or None
+            generated = student_no is None
+            student = Student(
+                school_id=user.school_id,
+                # Temporary unique placeholder until the id-based number is assigned.
+                student_no=student_no or f"__pending_{uuid.uuid4().hex}",
+                full_name=full_name,
+                birth_date=_parse_date(row.get("birth_date")),
+                gender=(row.get("gender") or "").strip() or None,
+                national_id=(row.get("national_id") or "").strip() or None,
+                status=(row.get("status") or "active").strip() or "active",
+                admission_date=_parse_date(row.get("admission_date")),
+                notes=(row.get("notes") or "").strip() or None,
+            )
+            batch.append((idx, student, generated))
+            if len(batch) >= IMPORT_BATCH_SIZE:
+                flush_batch(batch)
+                batch = []
+        flush_batch(batch)
+        record_audit(
+            db,
+            school_id=user.school_id,
+            user_id=user.id,
+            action="import",
+            entity="student",
+            after={
+                "filename": file.filename,
+                "rows": processed,
+                "created": created,
+                "skipped": skipped,
+                "errors": len(errors),
+            },
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="فشل استيراد الملف؛ تحقق من البيانات",
+        ) from exc
+
     return {"created": created, "skipped": skipped, "errors": errors}
-
-

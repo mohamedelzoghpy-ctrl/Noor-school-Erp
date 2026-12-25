@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { apiFetch } from "../api/client";
+import { apiFetch, apiFetchPage } from "../api/client";
+import Pagination from "../components/Pagination";
 import { useAuth } from "../auth/AuthContext";
 import type {
   PayrollRunOut,
@@ -36,6 +37,8 @@ const LEAVE_STATUS_LABELS: Record<string, string> = {
   rejected: "مرفوض",
 };
 
+const RUNS_PAGE_SIZE = 20;
+
 const money = (value: number | string | null | undefined) =>
   `${Number(value ?? 0).toFixed(2)}`;
 
@@ -52,6 +55,8 @@ export default function Hr() {
   );
   const [leaves, setLeaves] = useState<StaffLeave[]>([]);
   const [runs, setRuns] = useState<PayrollRunSummary[]>([]);
+  const [runsPage, setRunsPage] = useState(1);
+  const [runsTotal, setRunsTotal] = useState(0);
   const [activeRun, setActiveRun] = useState<PayrollRunOut | null>(null);
 
   const [leaveStaffId, setLeaveStaffId] = useState("");
@@ -88,8 +93,13 @@ export default function Hr() {
     setLeaves(await apiFetch<StaffLeave[]>("/hr/leaves"));
   }, []);
 
-  const loadRuns = useCallback(async () => {
-    setRuns(await apiFetch<PayrollRunSummary[]>("/hr/payroll-runs"));
+  const loadRuns = useCallback(async (page = 1) => {
+    const result = await apiFetchPage<PayrollRunSummary[]>(
+      `/hr/payroll-runs?page=${page}&page_size=${RUNS_PAGE_SIZE}`,
+    );
+    setRuns(result.data);
+    setRunsTotal(result.total);
+    setRunsPage(result.page);
   }, []);
 
   const loadRun = useCallback(async (runId: number) => {
@@ -124,8 +134,13 @@ export default function Hr() {
 
   useEffect(() => {
     void loadLeaves().catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الإجازات"));
-    void loadRuns().catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الرواتب"));
-  }, [loadLeaves, loadRuns]);
+  }, [loadLeaves]);
+
+  useEffect(() => {
+    void loadRuns(runsPage).catch(
+      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الرواتب"),
+    );
+  }, [runsPage, loadRuns]);
 
 
 
@@ -212,7 +227,7 @@ export default function Hr() {
       });
       setActiveRun(created);
       setPayrollDetails(true);
-      await loadRuns();
+      await loadRuns(1);
       setMessage(`تم إنشاء مسير رواتب ${payrollMonth}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر إنشاء مسير الرواتب");
@@ -231,7 +246,7 @@ export default function Hr() {
         body: JSON.stringify({ base_salary, deductions }),
       });
       if (activeRun) await loadRun(activeRun.id);
-      await loadRuns();
+      await loadRuns(runsPage);
       setMessage("تم تحديث سطر الراتب");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تحديث سطر الراتب");
@@ -250,7 +265,7 @@ export default function Hr() {
       });
       setActiveRun(approved);
       setPayrollDetails(true);
-      await loadRuns();
+      await loadRuns(runsPage);
       setMessage(`تمت الموافقة على المسير وإنشاء القيد المحاسبي ${approved.journal_entry_id ?? "—"}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر الموافقة على المسير");
@@ -268,7 +283,7 @@ export default function Hr() {
       await apiFetch(`/hr/payroll-runs/${runId}`, { method: "DELETE" });
       setActiveRun(null);
       setPayrollDetails(false);
-      await loadRuns();
+      await loadRuns(runsPage);
       setMessage("تم حذف مسير الرواتب");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر حذف مسير الرواتب");
@@ -525,6 +540,7 @@ export default function Hr() {
         )}
 
         {canViewPayroll && runs.length > 0 && (
+          <>
           <div className="table-card" style={{ marginTop: 12 }}>
             <table className="table">
               <thead>
@@ -586,6 +602,13 @@ export default function Hr() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            page={runsPage}
+            pageSize={RUNS_PAGE_SIZE}
+            total={runsTotal}
+            onPageChange={setRunsPage}
+          />
+          </>
         )}
 
         {payrollDetails && activeRun && (

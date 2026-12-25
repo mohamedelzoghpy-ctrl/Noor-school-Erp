@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { apiFetch } from "../api/client";
+import { apiFetch, apiFetchPage } from "../api/client";
+import Pagination from "../components/Pagination";
 import { useAuth } from "../auth/AuthContext";
 import AttachmentsPanel from "../components/AttachmentsPanel";
 import type { InventoryItem, Movement } from "../api/transportInventoryTypes";
@@ -18,6 +19,8 @@ const TYPE_LABELS: Record<string, string> = {
   out: "صرف",
 };
 
+const MOVEMENTS_PAGE_SIZE = 20;
+
 const money = (value: number | string | null | undefined) =>
   `${Number(value ?? 0).toFixed(2)}`;
 
@@ -27,6 +30,8 @@ export default function Inventory() {
 
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [movements, setMovements] = useState<Movement[]>([]);
+  const [movementPage, setMovementPage] = useState(1);
+  const [movementTotal, setMovementTotal] = useState(0);
   const [students, setStudents] = useState<Student[]>([]);
   const [filterItem, setFilterItem] = useState("");
 
@@ -50,12 +55,19 @@ export default function Inventory() {
   const [attachmentsItem, setAttachmentsItem] = useState<InventoryItem | null>(null);
 
   const loadItems = useCallback(async () => {
-    setItems(await apiFetch<InventoryItem[]>("/inventory/items"));
+    setItems(await apiFetch<InventoryItem[]>("/inventory/items?page_size=500"));
   }, []);
 
-  const loadMovements = useCallback(async (itemId?: string) => {
-    const query = itemId ? `?item_id=${itemId}` : "";
-    setMovements(await apiFetch<Movement[]>(`/inventory/movements${query}`));
+  const loadMovements = useCallback(async (page = 1, itemId?: string) => {
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: String(MOVEMENTS_PAGE_SIZE),
+    });
+    if (itemId) params.set("item_id", itemId);
+    const result = await apiFetchPage<Movement[]>(`/inventory/movements?${params.toString()}`);
+    setMovements(result.data);
+    setMovementTotal(result.total);
+    setMovementPage(result.page);
   }, []);
 
   const loadStudents = useCallback(async () => {
@@ -81,10 +93,10 @@ export default function Inventory() {
   }, [loadItems, loadStudents]);
 
   useEffect(() => {
-    void loadMovements(filterItem || undefined).catch(
+    void loadMovements(movementPage, filterItem || undefined).catch(
       (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الحركات"),
     );
-  }, [filterItem, loadMovements]);
+  }, [filterItem, movementPage, loadMovements]);
 
   const createItem = async (event: FormEvent) => {
     event.preventDefault();
@@ -139,7 +151,7 @@ export default function Inventory() {
       setMovementReason("");
       setMovementStudentId("");
       await loadItems();
-      await loadMovements(filterItem || undefined);
+      await loadMovements(movementPage, filterItem || undefined);
       setMessage("تم تسجيل الحركة");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تسجيل الحركة");
@@ -322,7 +334,13 @@ export default function Inventory() {
       <section className="card">
         <h3>الحركات</h3>
         <div className="search-row">
-          <select value={filterItem} onChange={(event) => setFilterItem(event.target.value)}>
+          <select
+            value={filterItem}
+            onChange={(event) => {
+              setFilterItem(event.target.value);
+              setMovementPage(1);
+            }}
+          >
             <option value="">كل الأصناف</option>
             {items.map((item) => (
               <option key={item.id} value={item.id}>
@@ -367,6 +385,12 @@ export default function Inventory() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={movementPage}
+              pageSize={MOVEMENTS_PAGE_SIZE}
+              total={movementTotal}
+              onPageChange={setMovementPage}
+            />
           </div>
         )}
       </section>

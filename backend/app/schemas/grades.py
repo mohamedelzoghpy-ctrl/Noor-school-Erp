@@ -158,6 +158,9 @@ class TermResultsOut(BaseModel):
     academic_year_id: int
     term_id: int
     subject_id: Optional[int] = None
+    total: int = 0
+    page: int = 1
+    page_size: int = 100
     rows: List[TermResultRow] = Field(default_factory=list)
 
 

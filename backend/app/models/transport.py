@@ -95,6 +95,12 @@ class StudentTransport(TimestampMixin, Base):
         UniqueConstraint("student_id", "academic_year_id", name="uq_student_transport_student_year"),
         Index("ix_student_transport_school_id", "school_id"),
         Index("ix_student_transport_route_id", "route_id"),
+        Index(
+            "ix_student_transport_school_year_route",
+            "school_id",
+            "academic_year_id",
+            "route_id",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

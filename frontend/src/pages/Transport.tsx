@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { apiFetch } from "../api/client";
+import { apiFetch, apiFetchPage } from "../api/client";
+import Pagination from "../components/Pagination";
 import { useAuth } from "../auth/AuthContext";
 import type {
   Bus,
@@ -17,6 +18,8 @@ type Student = {
 
 type AcademicYear = { id: number; name: string; is_active: boolean };
 
+const PAGE_SIZE = 20;
+
 const money = (value: number | string | null | undefined) =>
   `${Number(value ?? 0).toFixed(2)}`;
 
@@ -27,6 +30,8 @@ export default function Transport() {
   const [buses, setBuses] = useState<Bus[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [assignments, setAssignments] = useState<TransportAssignment[]>([]);
+  const [assignmentPage, setAssignmentPage] = useState(1);
+  const [assignmentTotal, setAssignmentTotal] = useState(0);
   const [students, setStudents] = useState<Student[]>([]);
   const [years, setYears] = useState<AcademicYear[]>([]);
 
@@ -60,8 +65,13 @@ export default function Transport() {
     setRoutes(await apiFetch<Route[]>("/transport/routes"));
   }, []);
 
-  const loadAssignments = useCallback(async () => {
-    setAssignments(await apiFetch<TransportAssignment[]>("/transport/assignments"));
+  const loadAssignments = useCallback(async (page = 1) => {
+    const result = await apiFetchPage<TransportAssignment[]>(
+      `/transport/assignments?page=${page}&page_size=${PAGE_SIZE}`,
+    );
+    setAssignments(result.data);
+    setAssignmentTotal(result.total);
+    setAssignmentPage(result.page);
   }, []);
 
   const loadStudents = useCallback(async () => {
@@ -77,7 +87,7 @@ export default function Transport() {
     let active = true;
     (async () => {
       try {
-        await Promise.all([loadBuses(), loadRoutes(), loadAssignments(), loadStudents(), loadYears()]);
+        await Promise.all([loadBuses(), loadRoutes(), loadStudents(), loadYears()]);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "تعذر تحميل النقل");
       }
@@ -85,7 +95,13 @@ export default function Transport() {
     return () => {
       active = false;
     };
-  }, [loadBuses, loadRoutes, loadAssignments, loadStudents, loadYears]);
+  }, [loadBuses, loadRoutes, loadStudents, loadYears]);
+
+  useEffect(() => {
+    void loadAssignments(assignmentPage).catch(
+      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل التسجيلات"),
+    );
+  }, [assignmentPage, loadAssignments]);
 
   const createBus = async (event: FormEvent) => {
     event.preventDefault();
@@ -182,7 +198,7 @@ export default function Transport() {
           stop_id: assignStopId ? Number(assignStopId) : null,
         }),
       });
-      await loadAssignments();
+      await loadAssignments(assignmentPage);
       setMessage("تم تسجيل الطالب في النقل");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تسجيل الطالب في النقل");
@@ -197,7 +213,7 @@ export default function Transport() {
     setMessage(null);
     try {
       await apiFetch(`/transport/assignments/${id}`, { method: "DELETE" });
-      await loadAssignments();
+      await loadAssignments(assignmentPage);
       setMessage("تم إلغاء تسجيل الطالب في النقل");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر إلغاء التسجيل");
@@ -506,6 +522,12 @@ export default function Transport() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={assignmentPage}
+              pageSize={PAGE_SIZE}
+              total={assignmentTotal}
+              onPageChange={setAssignmentPage}
+            />
           </div>
         )}
       </section>

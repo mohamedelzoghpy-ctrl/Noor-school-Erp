@@ -6,13 +6,14 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import require_permissions
+from app.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, paginate, paginate_scalars, pagination_headers
 from app.db.session import get_db
 from app.models import (
     AcademicYear,
@@ -51,7 +52,12 @@ from app.schemas.fees import (
     VoidInvoiceResponse,
 )
 from app.services.audit import record_audit
-from app.services.numbering import next_invoice_number, next_journal_number
+from app.services.numbering import (
+    acquire_numbering_lock,
+    allocate_invoice_numbers,
+    next_invoice_number,
+    next_journal_number,
+)
 from app.services.payments import lock_invoice_and_installments
 
 try:
@@ -551,9 +557,12 @@ def _to_out(invoice: Invoice) -> InvoiceOut:
 
 @router.get("/invoices", response_model=List[InvoiceSummaryRow])
 def list_invoices(
+    response: Response,
     academic_year_id: int = Query(...),
     term_id: Optional[int] = Query(default=None),
     status_: Optional[str] = Query(default=None, alias="status"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user: User = Depends(fees_view),
     db: Session = Depends(get_db),
 ) -> List[InvoiceSummaryRow]:
@@ -561,6 +570,7 @@ def list_invoices(
     query = (
         select(Invoice, Student)
         .join(Student, Student.id == Invoice.student_id)
+        .options(selectinload(Invoice.lines), selectinload(Invoice.installments))
         .where(
             Invoice.school_id == user.school_id,
             Invoice.academic_year_id == academic_year_id,
@@ -571,7 +581,12 @@ def list_invoices(
     if status_ is not None:
         query = query.where(Invoice.status == status_)
 
-    rows = db.execute(query.order_by(Invoice.id)).all()
+    rows, total = paginate(db, query, page, page_size, Invoice.id)
+    pagination_headers(response, total, page, page_size)
+    return _invoice_summaries(rows)
+
+
+def _invoice_summaries(rows) -> List[InvoiceSummaryRow]:
     result: List[InvoiceSummaryRow] = []
     for invoice, student in rows:
         result.append(
@@ -956,11 +971,18 @@ def _journal_out(entry: JournalEntry) -> JournalEntryOut:
 
 @router.get("/journal-entries", response_model=List[JournalEntryOut])
 def list_journal_entries(
+    response: Response,
     academic_year_id: Optional[int] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user: User = Depends(accounting_view),
     db: Session = Depends(get_db),
 ) -> List[JournalEntryOut]:
-    query = select(JournalEntry).where(JournalEntry.school_id == user.school_id)
+    query = (
+        select(JournalEntry)
+        .options(selectinload(JournalEntry.lines))
+        .where(JournalEntry.school_id == user.school_id)
+    )
     if academic_year_id is not None:
         # تاريخ الإدخال داخل السنة
         year = _get_year(db, user.school_id, academic_year_id)
@@ -968,11 +990,23 @@ def list_journal_entries(
             JournalEntry.entry_date >= year.start_date,
             JournalEntry.entry_date <= year.end_date,
         )
-    entries = list(db.scalars(query.order_by(JournalEntry.id)).all())
-    return [_journal_out(entry) for entry in entries]
+    rows, total = paginate_scalars(db, query, page, page_size, JournalEntry.id)
+    pagination_headers(response, total, page, page_size)
+    return [_journal_out(entry) for entry in rows]
 
 
 # ================================================================ إنشاء فواتير جماعيًا من خطة رسوم
+BULK_INVOICE_CHUNK = 500
+
+
+def _line_error(fee_item: FeeItem, enrollment: Enrollment, grade_level_id: Optional[int]) -> Optional[str]:
+    if fee_item.section_id is not None and fee_item.section_id != enrollment.section_id:
+        return "بند الرسوم لا ينطبق على قسم الطالب"
+    if fee_item.grade_level_id is not None and fee_item.grade_level_id != grade_level_id:
+        return "بند الرسوم لا ينطبق على صف الطالب"
+    return None
+
+
 @router.post("/invoices/bulk-from-plan")
 def bulk_invoices_from_plan(
     academic_year_id: int = Query(...),
@@ -987,6 +1021,9 @@ def bulk_invoices_from_plan(
 
     يحترم نطاق الخطة (الصف/القسم) ويتحقق من أهلية كل بند لكل طالب بنفس قواعد
     الفاتورة الفردية (`_build_invoice`)، بما فيها التواريخ وتفرد الفاتورة.
+
+    الأداء: تُقرأ البيانات المرجعية مرة واحدة، وتُنشأ الفواتير على دفعات
+    (500 لكل دفعة) بأرقام تُحجز تحت قفل الترقيم داخل نفس المعاملة.
     """
     _get_year(db, user.school_id, academic_year_id)
     term = _get_term(db, user.school_id, term_id)
@@ -1014,14 +1051,21 @@ def bulk_invoices_from_plan(
             detail="تاريخ الاستحقاق لا يمكن أن يكون قبل تاريخ الصرف",
         )
 
+    # Preload every fee item referenced by the plan in one query.
+    plan_fee_item_ids = sorted({pi.fee_item_id for pi in plan_items})
+    loaded_items = {
+        item.id: item
+        for item in db.scalars(
+            select(FeeItem).where(
+                FeeItem.school_id == user.school_id,
+                FeeItem.id.in_(plan_fee_item_ids),
+            )
+        ).all()
+    }
     fee_items: dict[int, FeeItem] = {}
     for pi in plan_items:
-        fee_item = db.get(FeeItem, pi.fee_item_id)
-        if (
-            fee_item is None
-            or fee_item.school_id != user.school_id
-            or fee_item.academic_year_id != academic_year_id
-        ):
+        fee_item = loaded_items.get(pi.fee_item_id)
+        if fee_item is None or fee_item.academic_year_id != academic_year_id:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="الخطة تحتوي بند رسوم غير صالح",
@@ -1056,8 +1100,9 @@ def bulk_invoices_from_plan(
         )
 
     query = (
-        select(Enrollment, Student)
+        select(Enrollment, Student, Section.grade_level_id)
         .join(Student, Student.id == Enrollment.student_id)
+        .outerjoin(Section, Section.id == Enrollment.section_id)
         .where(
             Enrollment.school_id == user.school_id,
             Enrollment.academic_year_id == academic_year_id,
@@ -1069,57 +1114,163 @@ def bulk_invoices_from_plan(
     if target_section_id is not None:
         query = query.where(Enrollment.section_id == target_section_id)
     elif plan.grade_level_id is not None:
-        query = query.join(Section, Section.id == Enrollment.section_id).where(
+        query = query.where(
             Section.school_id == user.school_id,
             Section.grade_level_id == plan.grade_level_id,
         )
     enrollments = list(db.execute(query.order_by(Student.full_name, Student.id)).all())
 
+    active_items = [
+        (pi, fee_items[pi.fee_item_id])
+        for pi in plan_items
+        if fee_items[pi.fee_item_id].is_active
+    ]
+    if not active_items:
+        return {"created": 0, "skipped": len(enrollments), "errors": []}
+
+    candidate_ids = [student.id for _, student, _ in enrollments]
+    existing_students: set[int] = set()
+    if candidate_ids:
+        existing_students = set(
+            db.scalars(
+                select(Invoice.student_id).where(
+                    Invoice.school_id == user.school_id,
+                    Invoice.academic_year_id == academic_year_id,
+                    Invoice.term_id == term_id,
+                    Invoice.student_id.in_(candidate_ids),
+                )
+            ).all()
+        )
+
     created = 0
     skipped = 0
     errors: list[dict] = []
-    for enrollment, student in enrollments:
-        existing = db.scalar(
-            select(Invoice.id).where(
-                Invoice.school_id == user.school_id,
-                Invoice.student_id == student.id,
-                Invoice.academic_year_id == academic_year_id,
-                Invoice.term_id == term_id,
-            )
-        )
-        if existing:
-            skipped += 1
+
+    for chunk_start in range(0, len(enrollments), BULK_INVOICE_CHUNK):
+        chunk = enrollments[chunk_start : chunk_start + BULK_INVOICE_CHUNK]
+        pending: list[tuple[Enrollment, Student, list[InvoiceLine], Decimal]] = []
+
+        for enrollment, student, grade_level_id in chunk:
+            if student.id in existing_students:
+                skipped += 1
+                continue
+            line_error = None
+            for _pi, fee_item in active_items:
+                line_error = _line_error(fee_item, enrollment, grade_level_id)
+                if line_error:
+                    break
+            if line_error:
+                db.rollback()
+                errors.append({"student_id": student.id, "error": line_error})
+                continue
+            lines = [
+                InvoiceLine(
+                    fee_item_id=pi.fee_item_id,
+                    description=fee_item.name,
+                    quantity=pi.quantity,
+                    unit_price=fee_item.amount,
+                )
+                for pi, fee_item in active_items
+            ]
+            total = _money(sum((line.quantity * line.unit_price for line in lines), Decimal("0")))
+            if total <= 0:
+                errors.append(
+                    {"student_id": student.id, "error": "إجمالي الفاتورة يجب أن يكون أكبر من صفر"}
+                )
+                continue
+            pending.append((enrollment, student, lines, total))
+
+        if not pending:
             continue
-        lines = [
-            InvoiceLineIn(
-                fee_item_id=pi.fee_item_id,
-                description=fee_items[pi.fee_item_id].name,
-                quantity=pi.quantity,
-                unit_price=fee_items[pi.fee_item_id].amount,
-            )
-            for pi in plan_items
-            if fee_items[pi.fee_item_id].is_active
-        ]
-        if not lines:
-            skipped += 1
-            continue
-        payload = InvoiceCreate(
-            student_id=student.id,
-            enrollment_id=enrollment.id,
-            academic_year_id=academic_year_id,
-            term_id=term_id,
-            issue_date=issue_date,
-            due_date=effective_due_date,
-            lines=lines,
-        )
+
         try:
-            _build_invoice(db, school_id=user.school_id, user=user, payload=payload)
+            # Hold the numbering lock until this chunk is committed, then re-check
+            # existing invoices so a concurrent single creation cannot race us.
+            acquire_numbering_lock(db, user.school_id)
+            fresh_existing = set(
+                db.scalars(
+                    select(Invoice.student_id).where(
+                        Invoice.school_id == user.school_id,
+                        Invoice.academic_year_id == academic_year_id,
+                        Invoice.term_id == term_id,
+                        Invoice.student_id.in_([student.id for _, student, _, _ in pending]),
+                    )
+                ).all()
+            )
+            ready = []
+            for enrollment, student, lines, _total in pending:
+                if student.id in fresh_existing:
+                    skipped += 1
+                else:
+                    ready.append((enrollment, student, lines, total))
+            numbers = allocate_invoice_numbers(
+                db,
+                user.school_id,
+                academic_year_id,
+                term_id,
+                len(ready),
+                lock=False,
+            )
+            invoices: list[tuple[Invoice, Decimal]] = []
+            for (enrollment, student, lines, total), number in zip(ready, numbers, strict=True):
+                invoice = Invoice(
+                    school_id=user.school_id,
+                    student_id=student.id,
+                    enrollment_id=enrollment.id,
+                    academic_year_id=academic_year_id,
+                    term_id=term_id,
+                    number=number,
+                    issue_date=issue_date,
+                    due_date=effective_due_date,
+                    status="issued",
+                    lines=lines,
+                )
+                db.add(invoice)
+                invoices.append((invoice, total))
+            db.flush()
+            for invoice, total in invoices:
+                record_audit(
+                    db,
+                    school_id=user.school_id,
+                    user_id=user.id,
+                    action="create",
+                    entity="invoice",
+                    entity_id=str(invoice.id),
+                    after={"number": invoice.number, "total": str(total)},
+                )
             db.commit()
-            created += 1
-        except HTTPException as exc:
+            created += len(invoices)
+            existing_students.update(invoice.student_id for invoice, _ in invoices)
+        except Exception:  # pragma: no cover - defensive fallback for a failed chunk
             db.rollback()
-            errors.append({"student_id": student.id, "error": exc.detail})
-        except Exception as exc:  # noqa: BLE001
-            db.rollback()
-            errors.append({"student_id": student.id, "error": str(exc)})
+            for enrollment, student, lines, _total in pending:
+                payload = InvoiceCreate(
+                    student_id=student.id,
+                    enrollment_id=enrollment.id,
+                    academic_year_id=academic_year_id,
+                    term_id=term_id,
+                    issue_date=issue_date,
+                    due_date=effective_due_date,
+                    lines=[
+                        InvoiceLineIn(
+                            fee_item_id=line.fee_item_id,
+                            description=line.description,
+                            quantity=line.quantity,
+                            unit_price=line.unit_price,
+                        )
+                        for line in lines
+                    ],
+                )
+                try:
+                    _build_invoice(db, school_id=user.school_id, user=user, payload=payload)
+                    db.commit()
+                    created += 1
+                    existing_students.add(student.id)
+                except HTTPException as exc:
+                    db.rollback()
+                    errors.append({"student_id": student.id, "error": exc.detail})
+                except Exception as exc:  # noqa: BLE001
+                    db.rollback()
+                    errors.append({"student_id": student.id, "error": str(exc)})
+
     return {"created": created, "skipped": skipped, "errors": errors}

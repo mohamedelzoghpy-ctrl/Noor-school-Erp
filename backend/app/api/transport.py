@@ -2,11 +2,17 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_permissions
+from app.core.pagination import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    paginate,
+    pagination_headers,
+)
 from app.db.session import get_db
 from app.models import (
     AcademicYear,
@@ -312,8 +318,11 @@ def delete_stop(
 # ================================================================ تسجيل الطلاب في النقل
 @router.get("/assignments", response_model=List[TransportAssignmentOut])
 def list_assignments(
+    response: Response,
     academic_year_id: Optional[int] = Query(default=None),
     route_id: Optional[int] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user: User = Depends(view),
     db: Session = Depends(get_db),
 ) -> List[TransportAssignmentOut]:
@@ -328,9 +337,10 @@ def list_assignments(
         query = query.where(StudentTransport.academic_year_id == academic_year_id)
     if route_id is not None:
         query = query.where(StudentTransport.route_id == route_id)
-    rows = db.execute(
-        query.order_by(BusRoute.name, Student.full_name, Student.id)
-    ).all()
+    rows, total = paginate(
+        db, query, page, page_size, BusRoute.name, Student.full_name, Student.id
+    )
+    pagination_headers(response, total, page, page_size)
     return [
         TransportAssignmentOut(
             id=link.id,

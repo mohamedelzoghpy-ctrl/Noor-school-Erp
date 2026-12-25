@@ -49,7 +49,7 @@ async function refreshTokens(): Promise<boolean> {
   }
 }
 
-export async function apiFetch<T>(path: string, options: RequestInit = {}, retry = true): Promise<T> {
+async function authFetch(path: string, options: RequestInit, retry: boolean): Promise<Response> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -64,7 +64,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}, retry
   if (response.status === 401 && retry && tokenStore.refresh) {
     const refreshed = await refreshTokens();
     if (refreshed) {
-      return apiFetch<T>(path, options, false);
+      return authFetch(path, options, false);
     }
   }
 
@@ -86,9 +86,39 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}, retry
     throw new ApiError(response.status, detail);
   }
 
+  return response;
+}
+
+export async function apiFetch<T>(path: string, options: RequestInit = {}, retry = true): Promise<T> {
+  const response = await authFetch(path, options, retry);
   if (response.status === 204) {
     return undefined as T;
   }
-
   return (await response.json()) as T;
+}
+
+export type PageData<T> = {
+  data: T;
+  total: number;
+  page: number;
+  pageSize: number;
+};
+
+/** Fetch a list endpoint that exposes pagination via X-Total-Count/X-Page/X-Page-Size. */
+export async function apiFetchPage<T>(path: string, options: RequestInit = {}): Promise<PageData<T>> {
+  const response = await authFetch(path, options, true);
+  const data = (await response.json()) as T;
+  const numberHeader = (name: string, fallback: number) => {
+    const raw = response.headers.get(name);
+    if (raw === null) return fallback;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : fallback;
+  };
+  const fallbackLength = Array.isArray(data) ? data.length : 0;
+  return {
+    data,
+    total: numberHeader("X-Total-Count", fallbackLength),
+    page: numberHeader("X-Page", 1),
+    pageSize: numberHeader("X-Page-Size", fallbackLength),
+  };
 }

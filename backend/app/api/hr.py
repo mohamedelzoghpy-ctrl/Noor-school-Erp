@@ -4,12 +4,18 @@ from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_permissions
+from app.core.pagination import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    paginate_scalars,
+    pagination_headers,
+)
 from app.db.session import get_db
 from app.models import (
     JournalEntry,
@@ -366,26 +372,26 @@ def _run_out(db: Session, run: PayrollRun) -> PayrollRunOut:
 
 @router.get("/payroll-runs", response_model=List[PayrollRunSummary])
 def list_payroll_runs(
-    user: User = Depends(payroll_view), db: Session = Depends(get_db)
+    response: Response,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    user: User = Depends(payroll_view),
+    db: Session = Depends(get_db),
 ) -> List[PayrollRunSummary]:
-    runs = list(
-        db.scalars(
-            select(PayrollRun)
-            .where(PayrollRun.school_id == user.school_id)
-            .order_by(PayrollRun.month.desc(), PayrollRun.id.desc())
-        ).all()
+    query = select(PayrollRun).where(PayrollRun.school_id == user.school_id)
+    runs, total = paginate_scalars(
+        db, query, page, page_size, PayrollRun.month.desc(), PayrollRun.id.desc()
     )
-    # إعادة تحميل الكائنات لتظهر القيم المخزّنة بعد تعديل أي سطر
-    for run in runs:
-        db.refresh(run)
-    counts = dict(
-        db.execute(
-            select(PayrollItem.run_id, func.count())
-            .join(PayrollRun, PayrollRun.id == PayrollItem.run_id)
-            .where(PayrollRun.school_id == user.school_id)
-            .group_by(PayrollItem.run_id)
-        ).all()
-    )
+    pagination_headers(response, total, page, page_size)
+    counts: dict[int, int] = {}
+    if runs:
+        counts = dict(
+            db.execute(
+                select(PayrollItem.run_id, func.count())
+                .where(PayrollItem.run_id.in_([run.id for run in runs]))
+                .group_by(PayrollItem.run_id)
+            ).all()
+        )
     return [
         PayrollRunSummary(
             id=run.id,

@@ -104,6 +104,13 @@ class Enrollment(TimestampMixin, Base):
         Index("ix_enrollments_school_id", "school_id"),
         Index("ix_enrollments_academic_year_id", "academic_year_id"),
         Index("ix_enrollments_section_id", "section_id"),
+        Index(
+            "ix_enrollments_school_year_status_section",
+            "school_id",
+            "academic_year_id",
+            "status",
+            "section_id",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

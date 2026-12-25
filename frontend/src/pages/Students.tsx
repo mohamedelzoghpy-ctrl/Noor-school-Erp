@@ -184,7 +184,7 @@ export default function Students() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".xlsx,.xls,.csv"
+              accept=".xlsx,.csv"
               style={{ display: "none" }}
               onChange={(e) => {
                 const f = e.target.files?.[0];

@@ -37,6 +37,7 @@ class FeeItem(TimestampMixin, Base):
         Index("ix_fee_items_school_id", "school_id"),
         Index("ix_fee_items_grade_level_id", "grade_level_id"),
         Index("ix_fee_items_section_id", "section_id"),
+        Index("ix_fee_items_school_year", "school_id", "academic_year_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -131,6 +132,8 @@ class Invoice(TimestampMixin, Base):
         Index("ix_invoices_school_id", "school_id"),
         Index("ix_invoices_student_id", "student_id"),
         Index("ix_invoices_status_due", "school_id", "status", "due_date"),
+        Index("ix_invoices_school_number", "school_id", "number"),
+        Index("ix_invoices_school_year_term", "school_id", "academic_year_id", "term_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -223,6 +226,7 @@ class JournalEntry(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("school_id", "number", name="uq_journal_entries_school_number"),
         Index("ix_journal_entries_school_date", "school_id", "entry_date"),
+        Index("ix_journal_entries_school_id", "school_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -5,11 +5,12 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_permissions
+from app.core.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, paginate
 from app.db.session import get_db
 from app.models import (
     Assessment,
@@ -557,6 +558,9 @@ def delete_grade_config(
 
 
 # ================================================================ نتائج الفصل وإعادة الحساب
+_RESULT_BATCH_SIZE = 1000
+
+
 def _compute_term_results(
     db: Session, school_id: int, academic_year_id: int, term_id: int
 ) -> Tuple[int, int]:
@@ -566,6 +570,9 @@ def _compute_term_results(
     الفئات التي تحمل درجات لهذه المادة. الفئات الفارغة لا تدخل المقام،
     فيبقى الطالب بنتيجة مفتوحة (missing_grades) وليس متوسطًا مقلوبًا.
     يعيد (عدد النتائج المُحدَّثة، عدد النتائج المفتوحة).
+
+    الأداء: تُقرأ الدرجات والنتائج السابقة باستعلامين مجمّعين، ثم تُكتب
+    النتائج الجديدة/المعدّلة بدفعات (executemany) بدل استعلام لكل طالب×مادة.
     """
     _get_term(db, school_id, term_id)
     categories = list(
@@ -591,34 +598,53 @@ def _compute_term_results(
         )
 
     configs = _grade_configs(db, school_id)
-    subject_ids = sorted({assessment.subject_id for assessment in assessments})
+    subject_ids = sorted({assessment.subject_id for assessment in assessments if assessment.subject_id is not None})
     enrollments = _enrolled_students(db, school_id, academic_year_id, None)
     student_ids = [enrollment.student_id for enrollment, _ in enrollments]
     if not student_ids or not subject_ids:
         return 0, 0
 
     # اقرأ الدرجات مرة واحدة بدلًا من استعلام لكل طالب
-    grade_rows = db.scalars(
-        select(Grade).where(
+    grade_rows = db.execute(
+        select(Grade.student_id, Grade.subject_id, Grade.assessment_id, Grade.score).where(
             Grade.school_id == school_id,
             Grade.term_id == term_id,
             Grade.student_id.in_(student_ids),
             Grade.subject_id.in_(subject_ids),
         )
     ).all()
-    grades_by_key: Dict[Tuple[int, int], Grade] = {
-        (row.student_id, row.subject_id, row.assessment_id): row for row in grade_rows
+    grades_by_key: Dict[Tuple[int, int, int], Optional[Decimal]] = {
+        (student_id, subject_id, assessment_id): score
+        for student_id, subject_id, assessment_id, score in grade_rows
+    }
+
+    # اقرأ مفاتيح النتائج الموجودة مرة واحدة لتفادي SELECT لكل (طالب × مادة)
+    existing_ids: Dict[Tuple[int, int], int] = {
+        (student_id, subject_id): result_id
+        for student_id, subject_id, result_id in db.execute(
+            select(
+                TermResult.student_id, TermResult.subject_id, TermResult.id
+            ).where(
+                TermResult.school_id == school_id,
+                TermResult.term_id == term_id,
+                TermResult.student_id.in_(student_ids),
+            )
+        ).all()
     }
 
     assessments_by_subject: Dict[int, List[Assessment]] = {}
     for assessment in assessments:
-        assessments_by_subject.setdefault(assessment.subject_id, []).append(assessment)
+        if assessment.subject_id is not None:
+            assessments_by_subject.setdefault(assessment.subject_id, []).append(assessment)
 
     weight_by_category = {category.id: Decimal(str(category.weight)) for category in categories}
+    inserts: List[dict] = []
+    updates: List[dict] = []
     updated = 0
     incomplete = 0
 
-    for _enrollment, student in enrollments:
+    for enrollment, _student in enrollments:
+        student_id = enrollment.student_id
         for subject_id in subject_ids:
             subject_assessments = assessments_by_subject.get(subject_id, [])
             if not subject_assessments:
@@ -631,12 +657,12 @@ def _compute_term_results(
                 weight = weight_by_category.get(assessment.category_id, Decimal("0"))
                 if weight == 0:
                     continue
-                grade = grades_by_key.get((student.id, subject_id, assessment.id))
-                if grade is None or grade.score is None:
+                score = grades_by_key.get((student_id, subject_id, assessment.id))
+                if score is None:
                     continue
                 # اجمع الوزن فقط للفئات التي تحمل درجات للطالب هذه المادة.
                 # النتيجة = مجموع (الدرجة × الوزن) ÷ مجموع أوزان الفئات الممتلئة.
-                weighted_total += Decimal(str(grade.score)) * weight
+                weighted_total += Decimal(str(score)) * weight
                 weight_taken += weight
                 assessed += 1
 
@@ -644,42 +670,43 @@ def _compute_term_results(
                 incomplete += 1
                 continue
 
-            percentage = (weighted_total / weight_taken).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            percentage = (weighted_total / weight_taken).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
             letter, is_pass = _letter_for(percentage, configs)
-
-            existing = db.execute(
-                select(TermResult.id).where(
-                    TermResult.school_id == school_id,
-                    TermResult.term_id == term_id,
-                    TermResult.student_id == student.id,
-                    TermResult.subject_id == subject_id,
-                )
-            ).scalar()
+            computed_at = _now()
             values = {
                 "weighted_score": percentage,
                 "letter": letter,
                 "is_pass": is_pass,
-                "computed_at": _now(),
+                "computed_at": computed_at,
+                "updated_at": computed_at,
                 "calculations": {
                     "weighted_total": str(weighted_total),
                     "category_weight": str(weight_taken),
                     "assessed": assessed,
                 },
             }
-            if existing is None:
-                db.add(
-                    TermResult(
-                        school_id=school_id,
-                        academic_year_id=academic_year_id,
-                        term_id=term_id,
-                        student_id=student.id,
-                        subject_id=subject_id,
+            existing_id = existing_ids.get((student_id, subject_id))
+            if existing_id is None:
+                inserts.append(
+                    {
+                        "school_id": school_id,
+                        "academic_year_id": academic_year_id,
+                        "term_id": term_id,
+                        "student_id": student_id,
+                        "subject_id": subject_id,
                         **values,
-                    )
+                    }
                 )
             else:
-                db.execute(update(TermResult).where(TermResult.id == existing).values(**values))
+                updates.append({"id": existing_id, **values})
             updated += 1
+
+    for start in range(0, len(updates), _RESULT_BATCH_SIZE):
+        db.execute(update(TermResult), updates[start : start + _RESULT_BATCH_SIZE])
+    for start in range(0, len(inserts), _RESULT_BATCH_SIZE):
+        db.execute(insert(TermResult), inserts[start : start + _RESULT_BATCH_SIZE])
 
     db.commit()
     return updated, incomplete
@@ -723,40 +750,62 @@ def list_results(
     term_id: int,
     academic_year_id: int = Query(...),
     subject_id: Optional[int] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user: User = Depends(view),
     db: Session = Depends(get_db),
 ) -> TermResultsOut:
-    """النتائج المحسوبة لطلاب الفصل الدراسي، مع خيار تضييقها على مادة."""
+    """النتائج المحسوبة لطلاب الفصل الدراسي، مع خيار تضييقها على مادة.
+
+    الصفحات: ``page``/``page_size`` (افتراضي 100، أقصى 500) و``total`` في الرد.
+    """
     _get_term(db, user.school_id, term_id)
     if subject_id is not None:
         subject = db.get(Subject, subject_id)
         if subject is None or subject.school_id != user.school_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="المادة غير موجودة")
 
-    query = select(TermResult, Student).join(Student, Student.id == TermResult.student_id).where(
-        TermResult.school_id == user.school_id,
-        TermResult.term_id == term_id,
-        TermResult.academic_year_id == academic_year_id,
+    query = (
+        select(TermResult, Student, Subject)
+        .join(Student, Student.id == TermResult.student_id)
+        .join(Subject, Subject.id == TermResult.subject_id)
+        .where(
+            TermResult.school_id == user.school_id,
+            TermResult.term_id == term_id,
+            TermResult.academic_year_id == academic_year_id,
+        )
     )
     if subject_id is not None:
         query = query.where(TermResult.subject_id == subject_id)
-    rows = db.execute(query.order_by(Student.full_name, Student.id)).all()
+    rows, total = paginate(
+        db,
+        query,
+        page,
+        page_size,
+        Student.full_name,
+        Student.id,
+        Subject.name,
+        Subject.id,
+    )
 
     return TermResultsOut(
         academic_year_id=academic_year_id,
         term_id=term_id,
         subject_id=subject_id,
+        total=total,
+        page=page,
+        page_size=page_size,
         rows=[
             TermResultRow(
                 student_id=student.id,
                 student_no=student.student_no,
                 full_name=student.full_name,
                 subject_id=result.subject_id,
-                subject_name=db.get(Subject, result.subject_id).name if result.subject_id else "",
+                subject_name=subject.name,
                 weighted_score=result.weighted_score,
                 letter=result.letter,
                 is_pass=result.is_pass,
             )
-            for result, student in rows
+            for result, student, subject in rows
         ],
     )

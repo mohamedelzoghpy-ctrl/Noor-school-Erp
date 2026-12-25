@@ -117,6 +117,7 @@ class Grade(TimestampMixin, Base):
         Index("ix_grades_student_id", "student_id"),
         Index("ix_grades_assessment_id", "assessment_id"),
         Index("ix_grades_student_subject", "student_id", "subject_id"),
+        Index("ix_grades_school_term_student", "school_id", "term_id", "student_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

@@ -2,12 +2,19 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.deps import require_permissions
+from app.core.pagination import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE_SIZE,
+    paginate,
+    paginate_scalars,
+    pagination_headers,
+)
 from app.db.session import get_db
 from app.models import InventoryItem, StockMovement, Student, User
 from app.schemas.inventory import (
@@ -61,9 +68,12 @@ def _movement_out(movement: StockMovement, item: InventoryItem) -> MovementOut:
 
 @router.get("/items", response_model=List[InventoryItemOut])
 def list_items(
+    response: Response,
     search: Optional[str] = Query(default=None),
     category: Optional[str] = Query(default=None),
     active_only: bool = Query(default=True),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     user: User = Depends(view),
     db: Session = Depends(get_db),
 ) -> List[InventoryItem]:
@@ -77,7 +87,9 @@ def list_items(
         query = query.where(
             or_(InventoryItem.name.ilike(like), InventoryItem.sku.ilike(like))
         )
-    return list(db.scalars(query.order_by(InventoryItem.name, InventoryItem.id)).all())
+    rows, total = paginate_scalars(db, query, page, page_size, InventoryItem.name, InventoryItem.id)
+    pagination_headers(response, total, page, page_size)
+    return rows
 
 
 @router.post("/items", response_model=InventoryItemOut, status_code=status.HTTP_201_CREATED)
@@ -163,11 +175,19 @@ def update_item(
 
 @router.get("/movements", response_model=List[MovementOut])
 def list_movements(
+    response: Response,
     item_id: Optional[int] = Query(default=None),
-    limit: int = Query(default=100, ge=1, le=500),
+    page: int = Query(default=1, ge=1),
+    page_size: Optional[int] = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_PAGE_SIZE),
     user: User = Depends(view),
     db: Session = Depends(get_db),
 ) -> List[MovementOut]:
+    """حركات المخزون (الأحدث أولًا).
+
+    ``page``/``page_size`` للترقيم، و``limit`` اسم قديم لـ ``page_size``
+    (يُستخدم عندما لا يُمرَّر ``page_size`` صراحةً).
+    """
     query = (
         select(StockMovement, InventoryItem)
         .join(InventoryItem, InventoryItem.id == StockMovement.item_id)
@@ -175,7 +195,9 @@ def list_movements(
     )
     if item_id is not None:
         query = query.where(StockMovement.item_id == item_id)
-    rows = db.execute(query.order_by(StockMovement.id.desc()).limit(limit)).all()
+    effective_size = page_size or limit or DEFAULT_PAGE_SIZE
+    rows, total = paginate(db, query, page, effective_size, StockMovement.id.desc())
+    pagination_headers(response, total, page, effective_size)
     return [_movement_out(movement, item) for movement, item in rows]
 
 

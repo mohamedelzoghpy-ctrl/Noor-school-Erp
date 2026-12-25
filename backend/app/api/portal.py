@@ -6,7 +6,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
 from app.core.deps import require_permissions
@@ -230,8 +230,10 @@ def portal_invoices(
             status_code=status.HTTP_404_NOT_FOUND, detail="السنة الدراسية غير موجودة"
         )
 
-    query = select(Invoice).where(
-        Invoice.school_id == user.school_id, Invoice.student_id == student.id
+    query = (
+        select(Invoice)
+        .options(selectinload(Invoice.lines), selectinload(Invoice.installments))
+        .where(Invoice.school_id == user.school_id, Invoice.student_id == student.id)
     )
     if year_id is not None:
         query = query.where(Invoice.academic_year_id == year_id)

@@ -5,13 +5,14 @@ import io
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.deps import require_permissions
 from app.db.session import get_db
 from app.models import (
@@ -64,13 +65,23 @@ def _ar(text: object) -> str:
         return s
 
 
+def _check_export_rows(rows: Sequence[object]) -> None:
+    limit = get_settings().export_max_rows
+    if len(rows) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"عدد الصفوف يتجاوز الحد الأقصى للتصدير ({limit})؛ ضيّق نطاق التقرير",
+        )
+
+
 def _xlsx_response(filename: str, headers: list[str], rows: list[list[object]]) -> StreamingResponse:
     if openpyxl is None:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="مكتبة Excel غير متاحة")
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = "report"
-    ws.append(headers)
+    _check_export_rows(rows)
+    # write_only mode يكتب الصفوف تباعًا بدل بناء الشجرة كاملة في الذاكرة.
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet(title="report")
+    ws.append(list(headers))
     for row in rows:
         ws.append(["" if v is None else v for v in row])
     buf = io.BytesIO()
@@ -86,6 +97,7 @@ def _xlsx_response(filename: str, headers: list[str], rows: list[list[object]]) 
 def _pdf_table(title: str, headers: list[str], rows: list[list[object]], widths: list[int] | None = None) -> StreamingResponse:
     if FPDF is None or not _FONT_PATH.exists():
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="مكتبة PDF/خط غير متاح")
+    _check_export_rows(rows)
     pdf = FPDF()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
@@ -122,16 +134,33 @@ def _money(value: Decimal | int | float | None) -> Decimal:
     return Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def _csv_response(filename: str, headers: Sequence[str], rows: Sequence[Sequence[object]]) -> Response:
-    """ملف CSV بترميز UTF-8 مع BOM ليفتح مباشرة في Excel."""
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(list(headers))
-    for row in rows:
-        writer.writerow(["" if value is None else str(value) for value in row])
-    content = "\ufeff" + buffer.getvalue()
-    return Response(
-        content=content.encode("utf-8"),
+def _csv_response(filename: str, headers: Sequence[str], rows: Iterable[Sequence[object]]) -> StreamingResponse:
+    """ملف CSV بترميز UTF-8 مع BOM، يُبث على دفعات دون تجميع الملف كاملًا في الذاكرة."""
+    def generate():
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+
+        def flush() -> str:
+            data = buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate(0)
+            return data
+
+        writer.writerow(list(headers))
+        yield "\ufeff" + flush()
+        pending = 0
+        for row in rows:
+            writer.writerow(["" if value is None else str(value) for value in row])
+            pending += 1
+            if pending >= 500:
+                yield flush()
+                pending = 0
+        tail = flush()
+        if tail:
+            yield tail
+
+    return StreamingResponse(
+        generate(),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
@@ -264,6 +293,12 @@ def _attendance_rows(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="تاريخ النهاية قبل تاريخ البداية",
+        )
+    max_days = get_settings().report_max_range_days
+    if (to_date - from_date).days > max_days:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"نطاق التاريخ يتجاوز الحد الأقصى ({max_days} يومًا)",
         )
     if section_id is not None:
         section = db.get(Section, section_id)

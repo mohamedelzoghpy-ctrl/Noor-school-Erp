@@ -54,6 +54,7 @@ make test          # اختبارات الخادم + بناء الواجهة
 | `0011_attachments` | جدول `attachments` لتخزين مرفقات (صور/مستندات) مرتبط بكيان |
 | `0012_payments` | جدول `payments` لدفعات البوابة (مزود mock/webhook): school_id, invoice_id, amount, currency, provider, provider_ref, status, checkout_url, created_at, completed_at, created_by |
 | `0013_token_version` | عمود `users.token_version` لإبطال رموز الوصول فور تسجيل الخروج/تغيير كلمة المرور/إيقاف الحساب |
+| `0014_perf_indexes_wave2` | فهارس أداء للموجة 2: `journal_entries(school_id, entry_date)`, `invoices(school_id, academic_year_id, status)`, `invoices(school_id, student_id)`, `installments(invoice_id, seq)`, `term_results(term_id, student_id)`, `grades(assessment_id, student_id)`, `inventory_movements(item_id, id)`, `transport_assignments(school_id, route_id)` |
 
 ## المصادقة والصلاحيات
 
@@ -120,12 +121,27 @@ npm run dev
 
 - تم إكمال المراحل 5–8: الموارد البشرية، النقل، المخزون، التقارير (CSV)، الإشعارات، والبوابة. الواجهة في `/hr`، `/transport`، `/inventory`، `/reports`، `/notifications`، `/portal`، مقيّدة بالصلاحيات.
 
+## الأداء والترقيم (الموجة 2)
+
+- **ترقيم القوائم:** القوائم التالية تدعم `page` و`page_size` (افتراضي 100، أقصى 500) مع إبقاء شكل الرد القديم (مصفوفة JSON) وإرسال `X-Total-Count` و`X-Page` و`X-Page-Size` في الترويسات:
+  `GET /students` (يدعم `search`)، `GET /invoices`، `GET /journal-entries`، `GET /hr/payroll-runs`، `GET /transport/assignments`، `GET /inventory/items`، `GET /inventory/movements` (يقبل `limit` كاسم قديم لـ `page_size`).
+  نتائج الفصول `GET /terms/{id}/results` تُرجع كائنًا فيه `rows`, `total`, `page`, `page_size`.
+- **إزالة N+1:** الفواتير تُحمَّل سطورها وأقساطها بـ `selectinload` في قوائم الفواتير والبوابة، والقيود تُحمَّل سطورها بـ `selectinload`، وقوائم الرواتب تحسب العدادات لصفحة واحدة فقط بدل الاستعلام لكل مسير.
+- **إعادة حساب النتائج:** `_compute_term_results` تقرأ الدرجات والنتائج الموجودة دفعة واحدة وتكتب بـ `executemany` على دفعات 1000.
+- **التقارير:** تقرير الحضور يرفض نطاقًا أطول من `REPORT_MAX_RANGE_DAYS` (افتراضي 366 يومًا) أو نطاقًا معكوسًا بـ 422. تصدير CSV يتدفق على دفعات 500 صف بلا تحميل كامل في الذاكرة. تصدير Excel/PDF يُرفض بـ 422 إذا تجاوز `EXPORT_MAX_ROWS` (افتراضي 50000)، وملف Excel يُبنى بوضع `write_only`.
+- **سكربتات الأداء:** داخل حاوية `api`:
+  ```bash
+  python scripts/seed_perf.py --students 50000 --invoices 5000   # مدرسة PERF (بيانات اصطناعية)
+  python scripts/bench_api.py --base-url http://127.0.0.1:8000 --school-code PERF --rounds 5
+  ```
+  من الجهاز يمكن تمرير `--base-url http://127.0.0.1:8001` و`python backend/scripts/bench_api.py`.
+
 ## الأمان والتشغيل
 
 - **فحص الإعدادات عند الإقلاع:** في `ENVIRONMENT=production` يرفض الخادم الإقلاع إذا كان `JWT_SECRET` هو الافتراضي أو أقصر من 32 حرفًا، أو `CORS_ORIGINS` يحتوي `*`، أو `PAYMENT_PROVIDER` يساوي `mock`/فارغًا، أو `PAYMENT_WEBHOOK_SECRET` فارغًا. كذلك ويب هوك المدفوعات يرفض أي طلب إذا كان السر فارغًا في الإنتاج.
 - **المرفقات:** الحد الأقصى للحجم `UPLOAD_MAX_BYTES` (افتراضي 10MB)، والامتدادات المسموحة `UPLOAD_ALLOWED_EXTENSIONS` (افتراضي: pdf, png, jpg/jpeg, gif, webp, doc(x), xls(x), csv, txt). الملفات الأكبر تُرفض بـ 413 وغير المسموحة بـ 415 مع حذف أي ملف جزئي. نوع MIME يُشتق من الامتداد، والتنزيل يتم بـ `Content-Disposition: attachment`.
 - **المصادقة:** راجع قسم «المصادقة والصلاحيات» أعلاه (إبطال الرموز، منع إعادة الاستخدام، تغيير كلمة المرور الإلزامي، حد محاولات الدخول).
-- **مفاتيح البيئة الجديدة:** `TRUSTED_PROXIES`، `UPLOAD_MAX_BYTES`، `UPLOAD_ALLOWED_EXTENSIONS`، `PAYMENT_CURRENCY` (موضحة في `.env.example`).
+- **مفاتيح البيئة الجديدة:** `TRUSTED_PROXIES`، `UPLOAD_MAX_BYTES`، `UPLOAD_ALLOWED_EXTENSIONS`، `PAYMENT_CURRENCY`، `IMPORT_MAX_BYTES`، `IMPORT_MAX_ROWS`، `REPORT_MAX_RANGE_DAYS`، `EXPORT_MAX_ROWS` (موضحة في `.env.example`).
 
 ## اختبارات التكامل (PostgreSQL)
 
@@ -154,7 +170,8 @@ npm run dev
 - الفواتير الجماعية: `POST /api/v1/invoices/bulk-from-plan?academic_year_id=&term_id=&fee_plan_id=[&section_id=][&due_date=]` تحترم نطاق الخطة (قسم الخطة أو صفها؛ وطلب قسم مخالف يُرفض 422)، وتتحقق من أهلية كل بند لكل طالب بنفس قواعد الفاتورة الفردية (الأخطاء تُسجَّل لكل طالب في `errors`)، وتتخطى من لديه فاتورة سابقة في الفصل (`skipped`)، و`due_date` يجب ألا يسبق تاريخ اليوم.
 - كل قيد محاسبي (`journal_entries`/`journal_lines`) يجب أن يكون متوازنًا (مجموع المدين = مجموع الدائن) ولا يحتوي صفًا موجبًا في عمودين؛ وإلا يُرفض بـ 422.
 - الصلاحيات: `admin` و`registrar` لإدارة الرسوم، و`accountant` للقيود المحاسبية وعرض الرسوم. المعلم يرى الرسوم فقط.
-- الـUI في `/fees` يدير بنود الرسوم والفواتير والدفع والقيود المحاسبية.
+- الـUI في `/fees` يدير بنود الرسوم والفواتير والدفع والقيود المحاسبية (مع ترقيم صفحات للفواتير والقيود).
+- الفواتير الجماعية تُنشأ على دفعات من 500 طالب مع حجز أرقام متتالية تحت قفل الترقيم، وتعيد `created` و`skipped` و`errors`.
 - الإلغاء (`POST /invoices/{id}/void` مع سبب) لا يحذف الفاتورة ولا قيودها؛ يضيف قيدًا معاكسًا متوازنًا لكل قيد دفع (بـ `reversal_of_id`)، يصفّر الأقساط، ويضع الفاتورة `voided`. الإلغاء يتطلب `accounting.manage`، والإلغاء الثاني يُرفض بـ 409. ترحيل `0008_invoice_void` يضيف أعمدة الإلغاء ويربط قيود الدفع القديمة بفواتيرها.
 
 
@@ -166,7 +183,7 @@ npm run dev
 ## ميزات متابعة (مرحلة 9)
 
 - **نسخ احتياطي/استعادة DB:** `school-erp/scripts/backup_db.sh backup|restore` (pg_dump/gzip). متغيرات PGHOST/PGPORT/PGUSER/PGPASSWORD/PGDATABASE.
-- **استيراد جماعي للطلاب:** `POST /api/v1/students/import` (CSV) + زر «استيراد CSV» في صفحة الطلاب.
+- **استيراد جماعي للطلاب:** `POST /api/v1/students/import` (CSV أو XLSX؛ `.xls` القديم يُرفض بـ 415) + زر الاستيراد في صفحة الطلاب. يُقرأ الملف على دفعات 500 صف، والحدود: `IMPORT_MAX_BYTES` (افتراضي 5MB → 413) و`IMPORT_MAX_ROWS` (افتراضي 5000 → 422 مع تراجع كامل عن الاستيراد). يُسجَّل كل استيراد ناجح في `audit_logs` بإجراء `import` وكيان `student`.
 - **سجل التدقيق (Audit Log):** `GET /api/v1/audit-logs` + صفحة `/audit`.
 - **المرفقات:** `POST/GET/DELETE /api/v1/attachments` (تخزين محلي في `UPLOAD_DIR`).
 - **البريد (SMTP):** إعدادات SMTP_* في `.env`؛ `send_email=true` في إرسال إشعار (BackgroundTasks).

@@ -39,6 +39,15 @@ class Settings(BaseSettings):
         ".pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt"
     )
 
+    # Bulk student import limits (CSV/XLSX).
+    import_max_bytes: int = 5 * 1024 * 1024
+    import_max_rows: int = 5000
+
+    # Report guards: max date range for attendance reports and max rows for
+    # in-memory Excel/PDF exports (CSV exports stream and are capped higher).
+    report_max_range_days: int = 366
+    export_max_rows: int = 50000
+
     redis_url: str = "redis://localhost:6379/0"
 
     payment_provider: str = "mock"

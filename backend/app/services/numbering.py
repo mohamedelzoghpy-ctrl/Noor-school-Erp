@@ -49,15 +49,8 @@ def _next_sequence(last: str | None) -> int:
         return 1
 
 
-def next_invoice_number(db: Session, school_id: int, year_id: int, term_id: int) -> str:
-    """Return the next invoice number for (year, term), safe under concurrency.
-
-    Must be called inside the same transaction that inserts the invoice so the
-    advisory lock is held until the new row is committed.
-    """
-    acquire_numbering_lock(db, school_id)
-    prefix = f"INV-{year_id}-{term_id}-"
-    last = db.scalar(
+def _last_invoice_number(db: Session, school_id: int, prefix: str) -> str | None:
+    return db.scalar(
         select(Invoice.number)
         .where(
             Invoice.school_id == school_id,
@@ -66,7 +59,41 @@ def next_invoice_number(db: Session, school_id: int, year_id: int, term_id: int)
         .order_by(func.length(Invoice.number).desc(), Invoice.number.desc())
         .limit(1)
     )
-    return f"{prefix}{_next_sequence(last):04d}"
+
+
+def allocate_invoice_numbers(
+    db: Session,
+    school_id: int,
+    year_id: int,
+    term_id: int,
+    count: int,
+    *,
+    lock: bool = True,
+) -> list[str]:
+    """Reserve ``count`` consecutive invoice numbers for (year, term).
+
+    The advisory lock must be held until the invoices are inserted and the
+    transaction committed, otherwise another transaction can allocate the same
+    numbers. Pass ``lock=False`` when the caller already acquired the numbering
+    lock for the current transaction.
+    """
+    if count <= 0:
+        return []
+    if lock:
+        acquire_numbering_lock(db, school_id)
+    prefix = f"INV-{year_id}-{term_id}-"
+    last = _last_invoice_number(db, school_id, prefix)
+    start = _next_sequence(last)
+    return [f"{prefix}{start + index:04d}" for index in range(count)]
+
+
+def next_invoice_number(db: Session, school_id: int, year_id: int, term_id: int) -> str:
+    """Return the next invoice number for (year, term), safe under concurrency.
+
+    Must be called inside the same transaction that inserts the invoice so the
+    advisory lock is held until the new row is committed.
+    """
+    return allocate_invoice_numbers(db, school_id, year_id, term_id, 1)[0]
 
 
 def next_journal_number(db: Session, school_id: int) -> str:
