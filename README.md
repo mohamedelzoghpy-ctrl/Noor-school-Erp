@@ -45,7 +45,9 @@ make logs          # متابعة سجلات api و web
 make down          # إيقاف
 make migrate       # تطبيق الترحيلات
 make revision m="اسم"   # ترحيل جديد (autogenerate)
-make test          # اختبارات الخادم + بناء الواجهة
+make test          # اختبارات الخادم + lint/format/test/build للواجهة
+make lint          # ruff + eslint + prettier
+make coverage      # تغطية الخادم (pytest-cov) وتغطية الواجهة (Vitest v8)
 ```
 
 ## الترحيلات
@@ -92,14 +94,14 @@ make test          # اختبارات الخادم + بناء الواجهة
 | المعلمون والحصص | `/api/v1/staff`, `/api/v1/periods` |
 | الجدول | `GET/PUT /api/v1/timetable?section_id=` (استبدال كامل للقسم مع كشف تعارض المعلم) |
 | الحضور | `GET/PUT /api/v1/attendance` (كشف القسم وحفظ جماعي upsert)، `GET /api/v1/attendance/summary` |
-| الرسوم والمحاسبة | `/fee-items`, `/fee-plans`, `/invoices` (و`/invoices/{id}/pay`)، `/journal-entries` |
+| الرسوم والمحاسبة | `/fee-items`, `/fee-plans`, `/invoices` (و`/invoices/{id}/pay`)، `/journal-entries`، `/expenses` (مصروفات بقيد متوازن)، `/accounting/trial-balance`، `/accounting/ledger` |
 | الدرجات | `/terms/{id}/categories`, `/categories/{id}/assessments`, `PUT /assessments/{id}/grades` (رصد جماعي)، `/sections/{id}/grades` (صفيف القسم)، `/grade-configs` (التقديرات)، `/terms/{id}/results/recalculate`, `/terms/{id}/results` (النتائج) |
-| الموارد البشرية | `/api/v1/staff`، `/api/v1/hr/attendance` (كشف وحفظ جماعي)، `/api/v1/hr/leaves`، `/api/v1/hr/payroll-runs` (إنشاء/تعديل/اعتماد/حذف)، الموافقة تنشئ قيدًا محاسبيًا متوازنًا |
+| الموارد البشرية | `/api/v1/staff`، `/api/v1/hr/attendance` (كشف وحفظ جماعي)، `/api/v1/hr/leaves`، `/api/v1/hr/payroll-runs` (إنشاء/تعديل/اعتماد/حذف)، الموافقة تنشئ قيدًا محاسبيًا متوازنًا؛ المكافآت عبر `bonuses` وخصم الغياب التلقائي (أساسي ÷ 30 لكل يوم غياب) |
 | النقل | `/api/v1/transport/buses`، `/transport/routes` (مع محطات)، `/transport/assignments` (تسجيل طالب في خط) |
 | المخزون | `/api/v1/inventory/items`، `/inventory/movements` (دخول/خروج مع حماية الرصيد) |
-| التقارير | `/api/v1/reports/dashboard`، `/reports/attendance`، `/reports/fees`، `/reports/results`، و`/export` (CSV بترميز UTF-8 مع BOM) |
+| التقارير | `/api/v1/reports/dashboard`، `/reports/attendance`، `/reports/fees`، `/reports/results`، `/export` (CSV بترميز UTF-8 مع BOM)، `/attendance|fees|results/excel` و`/pdf`، و`/report-card/pdf` (بطاقة تقرير الطالب) |
 | الإشعارات | `/api/v1/notifications`، `/notifications/unread-count`، `/notifications/{id}/read`، `/notifications/read-all` |
-| البوابة | `/api/v1/portal/me`، `/portal/guardians/{id}/portal-account` (إنشاء حساب ولي أمر) |
+| البوابة | `/api/v1/portal/me`، `/portal/guardians/{id}/portal-account` (إنشاء حساب ولي أمر)، `/portal/students/{id}/grades|attendance|invoices`، `/portal/invoices/{id}/pay-online` (مزود mock للتطوير)، `/portal/payments/{ref}/mock-complete` (POST، للتطوير فقط وبجلسة مالك الدفع) |
 
 ## بيانات التطوير الحالية
 
@@ -129,9 +131,9 @@ npm install
 npm run dev
 ```
 
-## الخطوة التالية
+## صفحات الواجهة
 
-- تم إكمال المراحل 5–8: الموارد البشرية، النقل، المخزون، التقارير (CSV)، الإشعارات، والبوابة. الواجهة في `/hr`، `/transport`، `/inventory`، `/reports`، `/notifications`، `/portal`، مقيّدة بالصلاحيات.
+- `/students`، `/academic`، `/timetable`، `/attendance`، `/grades`، `/fees`، `/accounting` (المصروفات وميزان المراجعة ودفتر الأستاذ)، `/hr` (الموظفون والرواتب والمكافآت)، `/transport`، `/inventory`، `/reports`، `/notifications`، `/portal`، `/audit`، `/users`، `/change-password`. كل الصفحات مقيّدة بالصلاحيات عبر `RequirePermission`.
 
 ## الأداء والترقيم (الموجة 2)
 
@@ -158,7 +160,9 @@ npm run dev
 - **إمكانية الوصول:** رابط «تخطَّ إلى المحتوى»، `aria-label` و`aria-expanded` لقائمة التنقل، `role="alert"`/`role="status"` لرسائل الخطأ والنجاح، مؤشر تركيز واضح، واحترام `prefers-reduced-motion`.
 - **الجودة:** 
   - `npm run lint` (ESLint 9 + typescript-eslint + react-hooks)، `npm run format:check` (Prettier)، `npm run test` (Vitest + React Testing Library + jsdom)، `npm run build`.
-  - تغطي الاختبارات: التحديث أحادي التنفيذ، انتهاء الجلسة، رفع `FormData`، أخطاء الـ API، التنزيل من `Content-Disposition`، الترقيم، بوابة تغيير كلمة المرور، وظهور الإشعارات لكل المستخدمين.
+  - تغطي الاختبارات (26 اختبارًا في 9 ملفات): التحديث أحادي التنفيذ، انتهاء الجلسة، رفع `FormData`، أخطاء الـ API، التنزيل من `Content-Disposition`، الترقيم، بوابة تغيير كلمة المرور، ظهور الإشعارات لكل المستخدمين، معاينة الطباعة، تسجيل الدخول، صفحة الطلاب وصلاحياتها، وصفحة المحاسبة والمصروفات.
+  - قياس التغطية: `npm run test:coverage` (Vitest v8).
+  - الخادم: `pytest` مع `pytest-cov` (`--cov=app`)، التغطية الحالية نحو 86%، و`ruff check app tests` نظيف. اختبارات `tests/test_portal_reports.py` تغطي endpoints البوابة (الأبناء، الدرجات، الحضور، الفواتير، دفع mock) وتصدير التقارير Excel/PDF وبطاقة التقرير.
 
 ## الأمان والتشغيل
 
@@ -198,6 +202,20 @@ npm run dev
 - الفواتير الجماعية تُنشأ على دفعات من 500 طالب مع حجز أرقام متتالية تحت قفل الترقيم، وتعيد `created` و`skipped` و`errors`.
 - الإلغاء (`POST /invoices/{id}/void` مع سبب) لا يحذف الفاتورة ولا قيودها؛ يضيف قيدًا معاكسًا متوازنًا لكل قيد دفع (بـ `reversal_of_id`)، يصفّر الأقساط، ويضع الفاتورة `voided`. الإلغاء يتطلب `accounting.manage`، والإلغاء الثاني يُرفض بـ 409. ترحيل `0008_invoice_void` يضيف أعمدة الإلغاء ويربط قيود الدفع القديمة بفواتيرها.
 
+
+### ملاحظات المحاسبة والمصروفات
+
+- المصروف (`POST /api/v1/expenses`) ينشئ قيدًا محاسبيًا متوازنًا: مدين `5100` «مصروفات تشغيلية» / دائن `1000` «صندوق البنك»، ويُربط القيد بالمصروف عبر `journal_entry_id`.
+- ميزان المراجعة (`GET /api/v1/accounting/trial-balance`) يقبل `from_date`/`to_date` ويعيد أرصدة الحسابات ومجموع المدين والدائن.
+- دفتر الأستاذ (`GET /api/v1/accounting/ledger?account_code=`) يعيد حركات حساب مرتبة بالتاريخ مع رصيد تراكمي.
+- الصلاحيات: العرض يحتاج `accounting.view`، وتسجيل المصروفات يحتاج `accounting.manage`.
+- الـUI في `/accounting` تدير تسجيل المصروفات وعرضها (مع ترقيم) وميزان المراجعة ودفتر الأستاذ.
+
+### ملاحظات الرواتب
+
+- صافي راتب الموظف = الأساسي + المكافآت − الخصومات. تُدخل المكافآت في `payroll_items.bonuses` من صفحة `/hr` أو `PATCH /api/v1/hr/payroll-runs/{id}/items/{item_id}`.
+- عند إنشاء مسير رواتب (`apply_attendance=true` افتراضيًا) يُخصم عن كل يوم غياب (`absent`) في أيام عمل شهر المسير: الأساسي ÷ 30.
+- اعتماد المسير ينشئ قيدًا محاسبيًا متوازنًا (مصروف رواتب / مستحق رواتب)، والاعتماد المتزامن يُنفَّذ مرة واحدة.
 
 ### ملاحظات الحضور
 
