@@ -1,22 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
-import { apiFetch, apiFetchPage } from "../api/client";
+import { apiDownload, apiFetch, apiFetchPage } from "../api/client";
 import Pagination from "../components/Pagination";
-import type {
-  FeeItem,
-  FeePlan,
-  Invoice,
-  InvoiceSummary,
-  JournalEntry,
-} from "../api/types";
+import type { FeeItem, FeePlan, Invoice, InvoiceSummary, JournalEntry } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 
 type Year = { id: number; name: string; is_active: boolean };
 type Term = { id: number; academic_year_id: number; name: string; seq: number };
 type Student = { id: number; student_no: string; full_name: string };
 
-const money = (value: number | string | null | undefined) =>
-  `${Number(value ?? 0).toFixed(2)}`;
+const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
 const PAGE_SIZE = 20;
 
@@ -55,7 +48,9 @@ export default function Fees() {
   const [invQuantity, setInvQuantity] = useState("1");
   const [invUnitPrice, setInvUnitPrice] = useState("");
   const [invDueDate, setInvDueDate] = useState("");
-  const [invoiceLines, setInvoiceLines] = useState<{ description: string; quantity: number; unit_price: number }[]>([]);
+  const [invoiceLines, setInvoiceLines] = useState<
+    { description: string; quantity: number; unit_price: number }[]
+  >([]);
 
   const [journalLines, setJournalLines] = useState<
     { account_code: string; account_name: string; debit: number; credit: number }[]
@@ -76,40 +71,31 @@ export default function Fees() {
     if (active) setYearId(String(active.id));
   }, []);
 
-  const loadTerms = useCallback(
-    async (year: string) => {
-      setTerms([]);
-      setTermId("");
-      if (!year) return;
-      const data = await apiFetch<Term[]>(`/academic-years/${year}/terms`);
-      setTerms(data);
-      if (data.length > 0) setTermId(String(data[0].id));
-    },
-    [],
-  );
+  const loadTerms = useCallback(async (year: string) => {
+    setTerms([]);
+    setTermId("");
+    if (!year) return;
+    const data = await apiFetch<Term[]>(`/academic-years/${year}/terms`);
+    setTerms(data);
+    if (data.length > 0) setTermId(String(data[0].id));
+  }, []);
 
   const loadStudents = useCallback(async () => {
     const data = await apiFetch<{ items: Student[] }>("/students?page_size=100");
     setStudents(data.items);
   }, []);
 
-  const loadFeeItems = useCallback(
-    async (year: string) => {
-      setFeeItems([]);
-      if (!year) return;
-      setFeeItems(await apiFetch<FeeItem[]>(`/fee-items?academic_year_id=${year}`));
-    },
-    [],
-  );
+  const loadFeeItems = useCallback(async (year: string) => {
+    setFeeItems([]);
+    if (!year) return;
+    setFeeItems(await apiFetch<FeeItem[]>(`/fee-items?academic_year_id=${year}`));
+  }, []);
 
-  const loadPlans = useCallback(
-    async (year: string) => {
-      setPlans([]);
-      if (!year) return;
-      setPlans(await apiFetch<FeePlan[]>(`/fee-plans?academic_year_id=${year}`));
-    },
-    [],
-  );
+  const loadPlans = useCallback(async (year: string) => {
+    setPlans([]);
+    if (!year) return;
+    setPlans(await apiFetch<FeePlan[]>(`/fee-plans?academic_year_id=${year}`));
+  }, []);
 
   const loadInvoices = useCallback(async (year: string, page = 1) => {
     if (!year) {
@@ -135,31 +121,36 @@ export default function Fees() {
   }, []);
 
   useEffect(() => {
-    void loadYears().catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل السنوات"));
+    void loadYears().catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل السنوات"),
+    );
   }, [loadYears]);
 
   useEffect(() => {
     if (!yearId) return;
-    void loadTerms(yearId).catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الفصول"));
+    void loadTerms(yearId).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل الفصول"),
+    );
   }, [yearId, loadTerms]);
 
   useEffect(() => {
     if (!yearId) return;
     setInvoicePage(1);
-    void Promise.all([loadFeeItems(yearId), loadPlans(yearId), loadStudents()])
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل البيانات"));
+    void Promise.all([loadFeeItems(yearId), loadPlans(yearId), loadStudents()]).catch(
+      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل البيانات"),
+    );
   }, [yearId, loadFeeItems, loadPlans, loadStudents]);
 
   useEffect(() => {
     if (!yearId) return;
-    void loadInvoices(yearId, invoicePage).catch(
-      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الفواتير"),
+    void loadInvoices(yearId, invoicePage).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل الفواتير"),
     );
   }, [yearId, invoicePage, loadInvoices]);
 
   useEffect(() => {
-    void loadJournal(journalPage).catch(
-      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل القيود"),
+    void loadJournal(journalPage).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل القيود"),
     );
   }, [journalPage, loadJournal]);
 
@@ -218,9 +209,7 @@ export default function Fees() {
       const detail = await apiFetch<{ enrollments: { id: number; academic_year_id: number }[] }>(
         `/students/${student.id}`,
       );
-      const enrollment = detail.enrollments.find(
-        (row) => String(row.academic_year_id) === yearId,
-      );
+      const enrollment = detail.enrollments.find((row) => String(row.academic_year_id) === yearId);
       if (!enrollment) throw new Error("الطالب غير مسجّل في هذه السنة");
 
       await apiFetch("/invoices", {
@@ -231,11 +220,13 @@ export default function Fees() {
           academic_year_id: Number(yearId),
           term_id: Number(termId),
           issue_date: new Date().toISOString().slice(0, 10),
-          due_date: invDueDate || (() => {
-            const due = new Date();
-            due.setDate(due.getDate() + 30);
-            return due.toISOString().slice(0, 10);
-          })(),
+          due_date:
+            invDueDate ||
+            (() => {
+              const due = new Date();
+              due.setDate(due.getDate() + 30);
+              return due.toISOString().slice(0, 10);
+            })(),
           lines: invoiceLines,
         }),
       });
@@ -321,7 +312,8 @@ export default function Fees() {
       if (valid.length < 2) throw new Error("كل صف يحتاج رمز حساب ومبلغ");
       const totalDebit = valid.reduce((sum, line) => sum + line.debit, 0);
       const totalCredit = valid.reduce((sum, line) => sum + line.credit, 0);
-      if (totalDebit !== totalCredit) throw new Error("القيد غير متوازن: مجموع المدين لا يساوي مجموع الدائن");
+      if (totalDebit !== totalCredit)
+        throw new Error("القيد غير متوازن: مجموع المدين لا يساوي مجموع الدائن");
 
       await apiFetch("/journal-entries", {
         method: "POST",
@@ -344,20 +336,10 @@ export default function Fees() {
     }
   };
 
-  const downloadFile = async (url: string, filename: string) => {
+  const downloadInvoicePdf = async (invoice: InvoiceSummary) => {
+    setError(null);
     try {
-      const access = localStorage.getItem("school_erp_access");
-      const res = await fetch(url, { headers: access ? { Authorization: `Bearer ${access}` } : {} });
-      if (!res.ok) throw new Error("تعذر تنزيل الملف");
-      const blob = await res.blob();
-      const u = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = u;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(u);
+      await apiDownload(`/invoices/${invoice.id}/pdf`, `invoice-${invoice.number}.pdf`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تنزيل الملف");
     }
@@ -371,10 +353,7 @@ export default function Fees() {
         .map((line) => `${line.description} × ${line.quantity} = ${money(line.total)}`)
         .join(" | ");
       const installments = detail.installments
-        .map(
-          (item) =>
-            `${item.due_date}: ${money(item.amount)} (مدفوع ${money(item.paid_amount)})`,
-        )
+        .map((item) => `${item.due_date}: ${money(item.amount)} (مدفوع ${money(item.paid_amount)})`)
         .join(" | ");
       setMessage(
         `فاتورة ${detail.number} — الإجمالي ${money(detail.total)} — المدفوع ${money(detail.paid_total)}\n${lines}\n${installments}`,
@@ -389,9 +368,7 @@ export default function Fees() {
       <div className="page-head">
         <div>
           <h2>الرسوم والمحاسبة</h2>
-          <p className="muted">
-            بنود وخطط رسوم، فواتير بأقساط، وقيود محاسبية متوازنة.
-          </p>
+          <p className="muted">بنود وخطط رسوم، فواتير بأقساط، وقيود محاسبية متوازنة.</p>
         </div>
       </div>
 
@@ -432,11 +409,23 @@ export default function Fees() {
           <form className="form-grid" onSubmit={(event) => void addFeeItem(event)}>
             <label className="field">
               <span>اسم البند</span>
-              <input value={itemName} onChange={(event) => setItemName(event.target.value)} required minLength={2} />
+              <input
+                value={itemName}
+                onChange={(event) => setItemName(event.target.value)}
+                required
+                minLength={2}
+              />
             </label>
             <label className="field">
               <span>المبلغ</span>
-              <input type="number" min="0" step="0.01" value={itemAmount} onChange={(event) => setItemAmount(event.target.value)} required />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={itemAmount}
+                onChange={(event) => setItemAmount(event.target.value)}
+                required
+              />
             </label>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -487,7 +476,11 @@ export default function Fees() {
             <div className="form-grid">
               <label className="field">
                 <span>الطالب</span>
-                <select value={invStudentId} onChange={(event) => setInvStudentId(event.target.value)} required>
+                <select
+                  value={invStudentId}
+                  onChange={(event) => setInvStudentId(event.target.value)}
+                  required
+                >
                   <option value="">اختر الطالب</option>
                   {students.map((student) => (
                     <option key={student.id} value={student.id}>
@@ -498,22 +491,41 @@ export default function Fees() {
               </label>
               <label className="field">
                 <span>تاريخ الاستحقاق</span>
-                <input type="date" value={invDueDate} onChange={(event) => setInvDueDate(event.target.value)} />
+                <input
+                  type="date"
+                  value={invDueDate}
+                  onChange={(event) => setInvDueDate(event.target.value)}
+                />
               </label>
             </div>
 
             <div className="form-grid" style={{ marginTop: 12 }}>
               <label className="field">
                 <span>وصف السطر</span>
-                <input value={invDescription} onChange={(event) => setInvDescription(event.target.value)} placeholder="مثال: رسوم صف" />
+                <input
+                  value={invDescription}
+                  onChange={(event) => setInvDescription(event.target.value)}
+                  placeholder="مثال: رسوم صف"
+                />
               </label>
               <label className="field">
                 <span>الكمية</span>
-                <input type="number" min="1" value={invQuantity} onChange={(event) => setInvQuantity(event.target.value)} />
+                <input
+                  type="number"
+                  min="1"
+                  value={invQuantity}
+                  onChange={(event) => setInvQuantity(event.target.value)}
+                />
               </label>
               <label className="field">
                 <span>سعر الوحدة</span>
-                <input type="number" min="0" step="0.01" value={invUnitPrice} onChange={(event) => setInvUnitPrice(event.target.value)} />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={invUnitPrice}
+                  onChange={(event) => setInvUnitPrice(event.target.value)}
+                />
               </label>
               <div className="form-actions">
                 <button type="button" className="btn" onClick={addLineToInvoice}>
@@ -561,7 +573,11 @@ export default function Fees() {
       <section className="card">
         <h3>الفواتير</h3>
         {voidTarget && (
-          <form className="form-grid" onSubmit={(event) => void voidInvoice(event)} style={{ marginBottom: 12 }}>
+          <form
+            className="form-grid"
+            onSubmit={(event) => void voidInvoice(event)}
+            style={{ marginBottom: 12 }}
+          >
             <label className="field">
               <span>سبب إلغاء الفاتورة {voidTarget.number}</span>
               <input
@@ -609,7 +625,9 @@ export default function Fees() {
                 {invoices.map((invoice) => (
                   <tr key={invoice.id}>
                     <td>{invoice.number}</td>
-                    <td>{invoice.student_no} — {invoice.full_name}</td>
+                    <td>
+                      {invoice.student_no} — {invoice.full_name}
+                    </td>
                     <td>{money(invoice.total)}</td>
                     <td>{money(invoice.paid_total)}</td>
                     <td>
@@ -626,17 +644,32 @@ export default function Fees() {
                     <td>{invoice.due_date}</td>
                     <td>
                       <div className="form-actions">
-                        <button type="button" className="btn btn-small" onClick={() => void invoiceDetail(invoice.id)}>
+                        <button
+                          type="button"
+                          className="btn btn-small"
+                          onClick={() => void invoiceDetail(invoice.id)}
+                        >
                           تفاصيل
                         </button>
-                        <button type="button" className="btn btn-small" onClick={() => void downloadFile(`/api/v1/invoices/${invoice.id}/pdf`, `invoice-${invoice.number}.pdf`)}>
+                        <button
+                          type="button"
+                          className="btn btn-small"
+                          onClick={() => void downloadInvoicePdf(invoice)}
+                        >
                           PDF
                         </button>
-                        {canManageAccounting && invoice.status !== "paid" && invoice.status !== "voided" && (
-                          <button type="button" className="btn btn-small btn-primary" disabled={busy} onClick={() => void payInvoice(invoice.id)}>
-                            دفع
-                          </button>
-                        )}
+                        {canManageAccounting &&
+                          invoice.status !== "paid" &&
+                          invoice.status !== "voided" && (
+                            <button
+                              type="button"
+                              className="btn btn-small btn-primary"
+                              disabled={busy}
+                              onClick={() => void payInvoice(invoice.id)}
+                            >
+                              دفع
+                            </button>
+                          )}
                         {canManageAccounting && invoice.status !== "voided" && (
                           <button
                             type="button"
@@ -678,19 +711,46 @@ export default function Fees() {
               <div className="form-grid" key={index} style={{ marginTop: 8 }}>
                 <label className="field">
                   <span>رمز الحساب</span>
-                  <input value={line.account_code} onChange={(event) => updateJournalLine(index, "account_code", event.target.value)} placeholder="1000" />
+                  <input
+                    value={line.account_code}
+                    onChange={(event) =>
+                      updateJournalLine(index, "account_code", event.target.value)
+                    }
+                    placeholder="1000"
+                  />
                 </label>
                 <label className="field">
                   <span>اسم الحساب</span>
-                  <input value={line.account_name} onChange={(event) => updateJournalLine(index, "account_name", event.target.value)} />
+                  <input
+                    value={line.account_name}
+                    onChange={(event) =>
+                      updateJournalLine(index, "account_name", event.target.value)
+                    }
+                  />
                 </label>
                 <label className="field">
                   <span>مدين</span>
-                  <input type="number" min="0" step="0.01" value={line.debit || ""} onChange={(event) => updateJournalLine(index, "debit", Number(event.target.value))} />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={line.debit || ""}
+                    onChange={(event) =>
+                      updateJournalLine(index, "debit", Number(event.target.value))
+                    }
+                  />
                 </label>
                 <label className="field">
                   <span>دائن</span>
-                  <input type="number" min="0" step="0.01" value={line.credit || ""} onChange={(event) => updateJournalLine(index, "credit", Number(event.target.value))} />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={line.credit || ""}
+                    onChange={(event) =>
+                      updateJournalLine(index, "credit", Number(event.target.value))
+                    }
+                  />
                 </label>
               </div>
             ))}

@@ -109,9 +109,10 @@ export default function Timetable() {
     return Math.min(12, Math.max(DEFAULT_PERIODS, highest));
   }, [slots]);
 
-  const subjectName = (id: number) => subjects.find((subject) => subject.id === id)?.name ?? `#${id}`;
+  const subjectName = (id: number) =>
+    subjects.find((subject) => subject.id === id)?.name ?? `#${id}`;
   const staffName = (id: number | null) =>
-    id === null ? "—" : staff.find((member) => member.id === id)?.full_name ?? `#${id}`;
+    id === null ? "—" : (staff.find((member) => member.id === id)?.full_name ?? `#${id}`);
 
   const slotAt = (dayValue: number, period: number) =>
     slots.find((slot) => slot.day_of_week === dayValue && slot.period_no === period);
@@ -181,7 +182,8 @@ export default function Timetable() {
     }
   };
 
-  const sectionName = (id: number) => sections.find((section) => section.id === id)?.name ?? `#${id}`;
+  const sectionName = (id: number) =>
+    sections.find((section) => section.id === id)?.name ?? `#${id}`;
 
   return (
     <div className="stack">

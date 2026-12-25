@@ -71,8 +71,7 @@ const STATUS_LABELS: Record<PortalInvoice["status"], string> = {
   voided: "ملغاة",
 };
 
-const money = (value: number | string | null | undefined) =>
-  `${Number(value ?? 0).toFixed(2)}`;
+const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
 export default function Portal() {
   const [children, setChildren] = useState<Child[]>([]);
@@ -113,7 +112,8 @@ export default function Portal() {
   }, []);
 
   const loadYears = useCallback(async () => {
-    const list = await apiFetch<{ id: number; name: string; is_active: boolean }[]>("/academic-years");
+    const list =
+      await apiFetch<{ id: number; name: string; is_active: boolean }[]>("/academic-years");
     return list;
   }, []);
 
@@ -180,13 +180,15 @@ export default function Portal() {
       <div className="page-head">
         <div>
           <h2>بوابة الطالب وولي الأمر</h2>
-          <p className="muted">
-            بيانات الطالب المرتبطين بحسابك فقط: الدرجات، الحضور والفواتير.
-          </p>
+          <p className="muted">بيانات الطالب المرتبطين بحسابك فقط: الدرجات، الحضور والفواتير.</p>
         </div>
       </div>
 
-      {paymentNotice && <div className="card" style={{ color: "green" }}>{paymentNotice}</div>}
+      {paymentNotice && (
+        <div className="card" style={{ color: "green" }}>
+          {paymentNotice}
+        </div>
+      )}
       {error && <div className="error-box">{error}</div>}
 
       <section className="card">
@@ -248,7 +250,11 @@ export default function Portal() {
                     {grades.rows.map((row) => (
                       <tr key={row.subject_id}>
                         <td>{row.subject_name}</td>
-                        <td>{row.weighted_score === null ? "—" : Number(row.weighted_score).toFixed(2)}</td>
+                        <td>
+                          {row.weighted_score === null
+                            ? "—"
+                            : Number(row.weighted_score).toFixed(2)}
+                        </td>
                         <td>{row.letter ?? "—"}</td>
                         <td>{row.is_pass === null ? "—" : row.is_pass ? "نعم" : "لا"}</td>
                       </tr>
@@ -329,36 +335,39 @@ export default function Portal() {
                         </td>
                         <td>{invoice.due_date}</td>
                         <td>
-                          {invoice.status !== "voided" && invoice.total - invoice.paid_total > 0.001 && (
-                            <button
-                              className="btn btn-primary"
-                              type="button"
-                              disabled={payingId === invoice.id}
-                              onClick={() => {
-                                setPayingId(invoice.id);
-                                setError(null);
-                                void (async () => {
-                                  try {
-                                    const res = await apiFetch<{ checkout_url: string | null }>(
-                                      `/portal/invoices/${invoice.id}/pay-online`,
-                                      { method: "POST" },
-                                    );
-                                    if (res.checkout_url) {
-                                      window.location.href = res.checkout_url;
-                                    } else {
-                                      await loadChildren();
+                          {invoice.status !== "voided" &&
+                            invoice.total - invoice.paid_total > 0.001 && (
+                              <button
+                                className="btn btn-primary"
+                                type="button"
+                                disabled={payingId === invoice.id}
+                                onClick={() => {
+                                  setPayingId(invoice.id);
+                                  setError(null);
+                                  void (async () => {
+                                    try {
+                                      const res = await apiFetch<{ checkout_url: string | null }>(
+                                        `/portal/invoices/${invoice.id}/pay-online`,
+                                        { method: "POST" },
+                                      );
+                                      if (res.checkout_url) {
+                                        window.location.href = res.checkout_url;
+                                      } else {
+                                        await loadChildren();
+                                      }
+                                    } catch (err) {
+                                      setError(
+                                        err instanceof Error ? err.message : "تعذر بدء الدفع",
+                                      );
+                                    } finally {
+                                      setPayingId(null);
                                     }
-                                  } catch (err) {
-                                    setError(err instanceof Error ? err.message : "تعذر بدء الدفع");
-                                  } finally {
-                                    setPayingId(null);
-                                  }
-                                })();
-                              }}
-                            >
-                              {payingId === invoice.id ? "جارٍ..." : "دفع إلكتروني"}
-                            </button>
-                          )}
+                                  })();
+                                }}
+                              >
+                                {payingId === invoice.id ? "جارٍ..." : "دفع إلكتروني"}
+                              </button>
+                            )}
                         </td>
                       </tr>
                     ))}

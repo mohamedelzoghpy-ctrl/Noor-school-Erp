@@ -148,7 +148,8 @@ export default function Dashboard() {
                 {reports.attendance_today.present} / {reports.attendance_today.total}
               </span>
               <span className="stat-label">
-                حضور اليوم (غائب: {reports.attendance_today.absent} · متأخر: {reports.attendance_today.late})
+                حضور اليوم (غائب: {reports.attendance_today.absent} · متأخر:{" "}
+                {reports.attendance_today.late})
               </span>
             </Link>
           </section>

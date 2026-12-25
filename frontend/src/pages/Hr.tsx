@@ -39,8 +39,7 @@ const LEAVE_STATUS_LABELS: Record<string, string> = {
 
 const RUNS_PAGE_SIZE = 20;
 
-const money = (value: number | string | null | undefined) =>
-  `${Number(value ?? 0).toFixed(2)}`;
+const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
 export default function Hr() {
   const { can } = useAuth();
@@ -50,9 +49,7 @@ export default function Hr() {
 
   const [staff, setStaff] = useState<Staff[]>([]);
   const [attendance, setAttendance] = useState<StaffAttendanceSheet | null>(null);
-  const [attendanceDate, setAttendanceDate] = useState(() =>
-    new Date().toISOString().slice(0, 10),
-  );
+  const [attendanceDate, setAttendanceDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [leaves, setLeaves] = useState<StaffLeave[]>([]);
   const [runs, setRuns] = useState<PayrollRunSummary[]>([]);
   const [runsPage, setRunsPage] = useState(1);
@@ -81,13 +78,10 @@ export default function Hr() {
     return data;
   }, []);
 
-  const loadAttendance = useCallback(
-    async (date: string) => {
-      const data = await apiFetch<StaffAttendanceSheet>(`/hr/attendance?attendance_date=${date}`);
-      setAttendance(data);
-    },
-    [],
-  );
+  const loadAttendance = useCallback(async (date: string) => {
+    const data = await apiFetch<StaffAttendanceSheet>(`/hr/attendance?attendance_date=${date}`);
+    setAttendance(data);
+  }, []);
 
   const loadLeaves = useCallback(async () => {
     setLeaves(await apiFetch<StaffLeave[]>("/hr/leaves"));
@@ -127,22 +121,22 @@ export default function Hr() {
 
   useEffect(() => {
     if (!attendanceDate) return;
-    void loadAttendance(attendanceDate).catch(
-      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الحضور"),
+    void loadAttendance(attendanceDate).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل الحضور"),
     );
   }, [attendanceDate, loadAttendance]);
 
   useEffect(() => {
-    void loadLeaves().catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الإجازات"));
+    void loadLeaves().catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل الإجازات"),
+    );
   }, [loadLeaves]);
 
   useEffect(() => {
-    void loadRuns(runsPage).catch(
-      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الرواتب"),
+    void loadRuns(runsPage).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل الرواتب"),
     );
   }, [runsPage, loadRuns]);
-
-
 
   const saveAttendance = async (event: FormEvent) => {
     event.preventDefault();
@@ -236,7 +230,12 @@ export default function Hr() {
     }
   };
 
-  const editItem = async (runId: number, itemId: number, base_salary: number, deductions: number) => {
+  const editItem = async (
+    runId: number,
+    itemId: number,
+    base_salary: number,
+    deductions: number,
+  ) => {
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -266,7 +265,9 @@ export default function Hr() {
       setActiveRun(approved);
       setPayrollDetails(true);
       await loadRuns(runsPage);
-      setMessage(`تمت الموافقة على المسير وإنشاء القيد المحاسبي ${approved.journal_entry_id ?? "—"}`);
+      setMessage(
+        `تمت الموافقة على المسير وإنشاء القيد المحاسبي ${approved.journal_entry_id ?? "—"}`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر الموافقة على المسير");
     } finally {
@@ -364,12 +365,8 @@ export default function Hr() {
                                         event.target.value === ""
                                           ? null
                                           : (event.target.value as
-                                              | "present"
-                                              | "absent"
-                                              | "late"
-                                              | "excused"),
-                                      notes:
-                                        event.target.value === "" ? null : item.notes,
+                                              "present" | "absent" | "late" | "excused"),
+                                      notes: event.target.value === "" ? null : item.notes,
                                     }
                                   : item,
                               ),
@@ -443,11 +440,21 @@ export default function Hr() {
             </label>
             <label className="field">
               <span>من تاريخ</span>
-              <input type="date" value={leaveStart} onChange={(event) => setLeaveStart(event.target.value)} required />
+              <input
+                type="date"
+                value={leaveStart}
+                onChange={(event) => setLeaveStart(event.target.value)}
+                required
+              />
             </label>
             <label className="field">
               <span>إلى تاريخ</span>
-              <input type="date" value={leaveEnd} onChange={(event) => setLeaveEnd(event.target.value)} required />
+              <input
+                type="date"
+                value={leaveEnd}
+                onChange={(event) => setLeaveEnd(event.target.value)}
+                required
+              />
             </label>
             <label className="field">
               <span>السبب (اختياري)</span>
@@ -521,7 +528,13 @@ export default function Hr() {
       <section className="card">
         <h3>مسير الرواتب</h3>
         {canViewPayroll && (
-          <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void createRun(); }}>
+          <form
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void createRun();
+            }}
+          >
             <label className="field">
               <span>الشهر</span>
               <input
@@ -541,73 +554,73 @@ export default function Hr() {
 
         {canViewPayroll && runs.length > 0 && (
           <>
-          <div className="table-card" style={{ marginTop: 12 }}>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>الشهر</th>
-                  <th>الحالة</th>
-                  <th>السطور</th>
-                  <th>الصافي</th>
-                  <th>قيد محاسبي</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <tr key={run.id}>
-                    <td>{run.month}</td>
-                    <td>
-                      <span className={`badge badge-${run.status}`}>
-                        {run.status === "approved" ? "معتمد" : "مسودة"}
-                      </span>
-                    </td>
-                    <td>{run.items_count}</td>
-                    <td>{money(run.total_net)}</td>
-                    <td>{run.journal_entry_id ?? "—"}</td>
-                    <td>
-                      <div className="form-actions">
-                        <button
-                          className="btn btn-small"
-                          disabled={busy}
-                          onClick={() => {
-                            setPayrollDetails((value) => !value);
-                            void loadRun(run.id);
-                          }}
-                        >
-                          {payrollDetails && activeRun?.id === run.id ? "إخفاء" : "تفاصيل"}
-                        </button>
-                        {run.status === "draft" && canApprovePayroll && (
-                          <button
-                            className="btn btn-small btn-primary"
-                            disabled={busy}
-                            onClick={() => void approveRun(run.id)}
-                          >
-                            موافقة
-                          </button>
-                        )}
-                        {run.status === "draft" && canManageStaff && (
-                          <button
-                            className="btn btn-small btn-danger"
-                            disabled={busy}
-                            onClick={() => void deleteRun(run.id)}
-                          >
-                            حذف
-                          </button>
-                        )}
-                      </div>
-                    </td>
+            <div className="table-card" style={{ marginTop: 12 }}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>الشهر</th>
+                    <th>الحالة</th>
+                    <th>السطور</th>
+                    <th>الصافي</th>
+                    <th>قيد محاسبي</th>
+                    <th></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Pagination
-            page={runsPage}
-            pageSize={RUNS_PAGE_SIZE}
-            total={runsTotal}
-            onPageChange={setRunsPage}
-          />
+                </thead>
+                <tbody>
+                  {runs.map((run) => (
+                    <tr key={run.id}>
+                      <td>{run.month}</td>
+                      <td>
+                        <span className={`badge badge-${run.status}`}>
+                          {run.status === "approved" ? "معتمد" : "مسودة"}
+                        </span>
+                      </td>
+                      <td>{run.items_count}</td>
+                      <td>{money(run.total_net)}</td>
+                      <td>{run.journal_entry_id ?? "—"}</td>
+                      <td>
+                        <div className="form-actions">
+                          <button
+                            className="btn btn-small"
+                            disabled={busy}
+                            onClick={() => {
+                              setPayrollDetails((value) => !value);
+                              void loadRun(run.id);
+                            }}
+                          >
+                            {payrollDetails && activeRun?.id === run.id ? "إخفاء" : "تفاصيل"}
+                          </button>
+                          {run.status === "draft" && canApprovePayroll && (
+                            <button
+                              className="btn btn-small btn-primary"
+                              disabled={busy}
+                              onClick={() => void approveRun(run.id)}
+                            >
+                              موافقة
+                            </button>
+                          )}
+                          {run.status === "draft" && canManageStaff && (
+                            <button
+                              className="btn btn-small btn-danger"
+                              disabled={busy}
+                              onClick={() => void deleteRun(run.id)}
+                            >
+                              حذف
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              page={runsPage}
+              pageSize={RUNS_PAGE_SIZE}
+              total={runsTotal}
+              onPageChange={setRunsPage}
+            />
           </>
         )}
 

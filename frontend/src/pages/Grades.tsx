@@ -74,7 +74,8 @@ export default function Grades() {
   }, []);
 
   const loadYears = useCallback(async () => {
-    const data = await apiFetch<{ id: number; name: string; is_active: boolean }[]>("/academic-years");
+    const data =
+      await apiFetch<{ id: number; name: string; is_active: boolean }[]>("/academic-years");
     setYears(data);
     if (data.length > 0) {
       const active = data.find((item) => item.is_active) ?? data[0];
@@ -104,28 +105,25 @@ export default function Grades() {
     setConfigs(await apiFetch<GradeConfig[]>("/grade-configs"));
   }, []);
 
-  const loadCategories = useCallback(
-    async (term: string) => {
-      setCategories([]);
-      setAssessments([]);
-      if (!term) return;
-      const items = await apiFetch<Category[]>(`/terms/${term}/categories`);
-      setCategories(items);
-      // نحمّل التقييمات لكل فئة فورًا حتى لا تبقى القائمة فارغة
-      for (const item of items) {
-        try {
-          const data = await apiFetch<Assessment[]>(`/categories/${item.id}/assessments`);
-          setAssessments((current) => [
-            ...current.filter((entry) => entry.category_id !== item.id),
-            ...data.map((entry) => ({ ...entry, entries: [] })),
-          ]);
-        } catch (err) {
-          showError(err, "تعذر تحميل التقييمات");
-        }
+  const loadCategories = useCallback(async (term: string) => {
+    setCategories([]);
+    setAssessments([]);
+    if (!term) return;
+    const items = await apiFetch<Category[]>(`/terms/${term}/categories`);
+    setCategories(items);
+    // نحمّل التقييمات لكل فئة فورًا حتى لا تبقى القائمة فارغة
+    for (const item of items) {
+      try {
+        const data = await apiFetch<Assessment[]>(`/categories/${item.id}/assessments`);
+        setAssessments((current) => [
+          ...current.filter((entry) => entry.category_id !== item.id),
+          ...data.map((entry) => ({ ...entry, entries: [] })),
+        ]);
+      } catch (err) {
+        showError(err, "تعذر تحميل التقييمات");
       }
-    },
-    [],
-  );
+    }
+  }, []);
 
   const loadAssessments = useCallback(async (categoryId: number) => {
     const data = await apiFetch<Assessment[]>(`/categories/${categoryId}/assessments`);
@@ -138,18 +136,15 @@ export default function Grades() {
     });
   }, []);
 
-  const loadSheet = useCallback(
-    async (section: string, term: string, year: string) => {
-      setSheet([]);
-      if (!section || !term || !year) return;
-      setSheet(
-        await apiFetch<GradeSheetRow[]>(
-          `/sections/${section}/grades?academic_year_id=${year}&term_id=${term}`,
-        ),
-      );
-    },
-    [],
-  );
+  const loadSheet = useCallback(async (section: string, term: string, year: string) => {
+    setSheet([]);
+    if (!section || !term || !year) return;
+    setSheet(
+      await apiFetch<GradeSheetRow[]>(
+        `/sections/${section}/grades?academic_year_id=${year}&term_id=${term}`,
+      ),
+    );
+  }, []);
 
   const loadResults = useCallback(async (term: string, year: string, page = 1) => {
     setResults([]);
@@ -205,7 +200,9 @@ export default function Grades() {
           const data = await apiFetch<{ entries: Entry[] }>(`/assessments/${assessment.id}/grades`);
           if (cancelled) return;
           setAssessments((current) =>
-            current.map((item) => (item.id === assessment.id ? { ...item, entries: data.entries } : item)),
+            current.map((item) =>
+              item.id === assessment.id ? { ...item, entries: data.entries } : item,
+            ),
           );
         } catch (err) {
           if (!cancelled) showError(err, "تعذر تحميل درجات التقييم");
@@ -320,7 +317,9 @@ export default function Grades() {
       // أعِد قراءة الدرجات من الخادم حتى تعرض الشبكة القيمة المحفوظة
       const refreshed = await apiFetch<{ entries: Entry[] }>(`/assessments/${assessmentId}/grades`);
       setAssessments((current) =>
-        current.map((item) => (item.id === assessmentId ? { ...item, entries: refreshed.entries } : item)),
+        current.map((item) =>
+          item.id === assessmentId ? { ...item, entries: refreshed.entries } : item,
+        ),
       );
       setMessage("تم حفظ الدرجات");
     } catch (err) {
@@ -388,7 +387,8 @@ export default function Grades() {
     }
   };
 
-  const entriesFor = (assessmentId: number) => assessments.find((item) => item.id === assessmentId)?.entries ?? [];
+  const entriesFor = (assessmentId: number) =>
+    assessments.find((item) => item.id === assessmentId)?.entries ?? [];
 
   return (
     <div className="stack">
@@ -448,15 +448,34 @@ export default function Grades() {
         <form className="form-grid" onSubmit={(event) => void saveConfig(event)}>
           <label className="field">
             <span>رمز التقدير</span>
-            <input value={configLetter} maxLength={10} onChange={(event) => setConfigLetter(event.target.value)} required />
+            <input
+              value={configLetter}
+              maxLength={10}
+              onChange={(event) => setConfigLetter(event.target.value)}
+              required
+            />
           </label>
           <label className="field">
             <span>من الدرجة</span>
-            <input type="number" min={0} max={100} value={configMin} onChange={(event) => setConfigMin(event.target.value)} required />
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={configMin}
+              onChange={(event) => setConfigMin(event.target.value)}
+              required
+            />
           </label>
           <label className="field">
             <span>إلى الدرجة</span>
-            <input type="number" min={0} max={100} value={configMax} onChange={(event) => setConfigMax(event.target.value)} required />
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={configMax}
+              onChange={(event) => setConfigMax(event.target.value)}
+              required
+            />
           </label>
           <div className="form-actions">
             <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -497,11 +516,22 @@ export default function Grades() {
             <form className="form-grid" onSubmit={(event) => void addCategory(event)}>
               <label className="field">
                 <span>اسم الفئة</span>
-                <input value={categoryName} onChange={(event) => setCategoryName(event.target.value)} required minLength={2} />
+                <input
+                  value={categoryName}
+                  onChange={(event) => setCategoryName(event.target.value)}
+                  required
+                  minLength={2}
+                />
               </label>
               <label className="field">
                 <span>الوزن (٪)</span>
-                <input type="number" min={0} max={100} value={categoryWeight} onChange={(event) => setCategoryWeight(event.target.value)} />
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={categoryWeight}
+                  onChange={(event) => setCategoryWeight(event.target.value)}
+                />
               </label>
               <div className="form-actions">
                 <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -523,7 +553,11 @@ export default function Grades() {
             <form className="form-grid" onSubmit={(event) => void addAssessment(event)}>
               <label className="field">
                 <span>المادة</span>
-                <select value={assessmentSubjectId} onChange={(event) => setAssessmentSubjectId(event.target.value)} required>
+                <select
+                  value={assessmentSubjectId}
+                  onChange={(event) => setAssessmentSubjectId(event.target.value)}
+                  required
+                >
                   <option value="">اختر المادة</option>
                   {subjects.map((item) => (
                     <option key={item.id} value={item.id}>
@@ -534,15 +568,30 @@ export default function Grades() {
               </label>
               <label className="field">
                 <span>اسم التقييم</span>
-                <input value={assessmentName} onChange={(event) => setAssessmentName(event.target.value)} required minLength={2} />
+                <input
+                  value={assessmentName}
+                  onChange={(event) => setAssessmentName(event.target.value)}
+                  required
+                  minLength={2}
+                />
               </label>
               <label className="field">
                 <span>الدرجة العظمى</span>
-                <input type="number" min={0} value={assessmentMax} onChange={(event) => setAssessmentMax(event.target.value)} />
+                <input
+                  type="number"
+                  min={0}
+                  value={assessmentMax}
+                  onChange={(event) => setAssessmentMax(event.target.value)}
+                />
               </label>
               <label className="field">
                 <span>درجة النجاح</span>
-                <input type="number" min={0} value={assessmentPass} onChange={(event) => setAssessmentPass(event.target.value)} />
+                <input
+                  type="number"
+                  min={0}
+                  value={assessmentPass}
+                  onChange={(event) => setAssessmentPass(event.target.value)}
+                />
               </label>
               <div className="form-actions">
                 <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -615,7 +664,10 @@ export default function Grades() {
                             max={assessment.max_mark}
                             value={scores[entry.student_id] ?? ""}
                             onChange={(event) =>
-                              setScores((current) => ({ ...current, [entry.student_id]: event.target.value }))
+                              setScores((current) => ({
+                                ...current,
+                                [entry.student_id]: event.target.value,
+                              }))
                             }
                             style={{ width: 120 }}
                           />
@@ -651,7 +703,9 @@ export default function Grades() {
                 <tr>
                   <th>رقم الطالب</th>
                   <th>الاسم</th>
-                  {assessments.map((item) => <th key={item.id}>{item.name}</th>)}
+                  {assessments.map((item) => (
+                    <th key={item.id}>{item.name}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -673,7 +727,12 @@ export default function Grades() {
       <section className="card">
         <h3>نتائج الفصل</h3>
         <div className="form-actions">
-          <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void recalculate()}>
+          <button
+            className="btn btn-primary"
+            type="button"
+            disabled={busy}
+            onClick={() => void recalculate()}
+          >
             {busy ? "جارٍ الحساب..." : "إعادة حساب النتائج"}
           </button>
         </div>

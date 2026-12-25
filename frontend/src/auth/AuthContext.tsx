@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { apiFetch, tokenStore } from "../api/client";
+import { AUTH_EXPIRED_EVENT, apiFetch, tokenStore } from "../api/client";
 import type { AuthResponse, Me } from "../api/types";
 
 type LoginInput = {
@@ -31,7 +31,13 @@ type AuthState = {
   login: (input: LoginInput) => Promise<void>;
   bootstrap: (input: BootstrapInput) => Promise<void>;
   logout: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   can: (permission: string) => boolean;
+};
+
+type ChangePasswordResponse = {
+  access_token: string;
+  refresh_token: string;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -39,6 +45,12 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const handleExpired = () => setMe(null);
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -115,19 +127,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(null);
   }, []);
 
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const tokens = await apiFetch<ChangePasswordResponse>("/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+    tokenStore.set(tokens.access_token, tokens.refresh_token);
+    const profile = await apiFetch<Me>("/auth/me");
+    setMe(profile);
+  }, []);
+
   const can = useCallback(
     (permission: string) => me?.permissions.includes(permission) ?? false,
     [me],
   );
 
   const value = useMemo<AuthState>(
-    () => ({ me, loading, login, bootstrap, logout, can }),
-    [me, loading, login, bootstrap, logout, can],
+    () => ({ me, loading, login, bootstrap, logout, changePassword, can }),
+    [me, loading, login, bootstrap, logout, changePassword, can],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth(): AuthState {
   const context = useContext(AuthContext);
   if (!context) {

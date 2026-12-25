@@ -21,8 +21,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 const MOVEMENTS_PAGE_SIZE = 20;
 
-const money = (value: number | string | null | undefined) =>
-  `${Number(value ?? 0).toFixed(2)}`;
+const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
 export default function Inventory() {
   const { can } = useAuth();
@@ -93,8 +92,8 @@ export default function Inventory() {
   }, [loadItems, loadStudents]);
 
   useEffect(() => {
-    void loadMovements(movementPage, filterItem || undefined).catch(
-      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل الحركات"),
+    void loadMovements(movementPage, filterItem || undefined).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل الحركات"),
     );
   }, [filterItem, movementPage, loadMovements]);
 
@@ -178,11 +177,19 @@ export default function Inventory() {
           <form className="form-grid" onSubmit={(event) => void createItem(event)}>
             <label className="field">
               <span>اسم الصنف</span>
-              <input value={itemName} onChange={(event) => setItemName(event.target.value)} required minLength={2} />
+              <input
+                value={itemName}
+                onChange={(event) => setItemName(event.target.value)}
+                required
+                minLength={2}
+              />
             </label>
             <label className="field">
               <span>الفئة</span>
-              <select value={itemCategory} onChange={(event) => setItemCategory(event.target.value)}>
+              <select
+                value={itemCategory}
+                onChange={(event) => setItemCategory(event.target.value)}
+              >
                 {Object.entries(CATEGORY_LABELS).map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
@@ -200,11 +207,22 @@ export default function Inventory() {
             </label>
             <label className="field">
               <span>سعر الوحدة</span>
-              <input type="number" min="0" step="0.01" value={itemPrice} onChange={(event) => setItemPrice(event.target.value)} />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={itemPrice}
+                onChange={(event) => setItemPrice(event.target.value)}
+              />
             </label>
             <label className="field">
               <span>حد إعادة الطلب</span>
-              <input type="number" min="0" value={itemReorder} onChange={(event) => setItemReorder(event.target.value)} />
+              <input
+                type="number"
+                min="0"
+                value={itemReorder}
+                onChange={(event) => setItemReorder(event.target.value)}
+              />
             </label>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -233,15 +251,26 @@ export default function Inventory() {
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td className="empty-cell" colSpan={8}>لا توجد أصناف.</td>
+                  <td className="empty-cell" colSpan={8}>
+                    لا توجد أصناف.
+                  </td>
                 </tr>
               ) : (
                 items.map((item) => (
-                  <tr key={item.id} style={item.stock_qty <= item.reorder_level && item.is_active ? { background: "#fff7ed" } : undefined}>
+                  <tr
+                    key={item.id}
+                    style={
+                      item.stock_qty <= item.reorder_level && item.is_active
+                        ? { background: "#fff7ed" }
+                        : undefined
+                    }
+                  >
                     <td>{item.name}</td>
                     <td>{CATEGORY_LABELS[item.category] ?? item.category}</td>
                     <td>{item.sku ?? "—"}</td>
-                    <td>{item.stock_qty} {item.unit}</td>
+                    <td>
+                      {item.stock_qty} {item.unit}
+                    </td>
                     <td>{item.reorder_level}</td>
                     <td>{money(item.unit_price)}</td>
                     <td>
@@ -279,7 +308,11 @@ export default function Inventory() {
           <form className="form-grid" onSubmit={(event) => void createMovement(event)}>
             <label className="field">
               <span>الصنف</span>
-              <select value={movementItemId} onChange={(event) => setMovementItemId(event.target.value)} required>
+              <select
+                value={movementItemId}
+                onChange={(event) => setMovementItemId(event.target.value)}
+                required
+              >
                 <option value="">اختر الصنف</option>
                 {items
                   .filter((item) => item.is_active)
@@ -292,22 +325,40 @@ export default function Inventory() {
             </label>
             <label className="field">
               <span>النوع</span>
-              <select value={movementType} onChange={(event) => setMovementType(event.target.value as "in" | "out")}>
+              <select
+                value={movementType}
+                onChange={(event) => setMovementType(event.target.value as "in" | "out")}
+              >
                 <option value="in">استلام</option>
                 <option value="out">صرف / بيع</option>
               </select>
             </label>
             <label className="field">
               <span>الكمية</span>
-              <input type="number" min="1" value={movementQty} onChange={(event) => setMovementQty(event.target.value)} required />
+              <input
+                type="number"
+                min="1"
+                value={movementQty}
+                onChange={(event) => setMovementQty(event.target.value)}
+                required
+              />
             </label>
             <label className="field">
               <span>سعر الوحدة (اختياري)</span>
-              <input type="number" min="0" step="0.01" value={movementPrice} onChange={(event) => setMovementPrice(event.target.value)} />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={movementPrice}
+                onChange={(event) => setMovementPrice(event.target.value)}
+              />
             </label>
             <label className="field">
               <span>الطالب (للصرف النصلي)</span>
-              <select value={movementStudentId} onChange={(event) => setMovementStudentId(event.target.value)}>
+              <select
+                value={movementStudentId}
+                onChange={(event) => setMovementStudentId(event.target.value)}
+              >
                 <option value="">بدون طالب</option>
                 {students.map((student) => (
                   <option key={student.id} value={student.id}>
@@ -318,7 +369,10 @@ export default function Inventory() {
             </label>
             <label className="field">
               <span>السبب / المرجع</span>
-              <input value={movementReason} onChange={(event) => setMovementReason(event.target.value)} />
+              <input
+                value={movementReason}
+                onChange={(event) => setMovementReason(event.target.value)}
+              />
             </label>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -377,7 +431,8 @@ export default function Inventory() {
                     <td>{movement.stock_qty}</td>
                     <td>
                       {movement.student_id
-                        ? students.find((student) => student.id === movement.student_id)?.student_no ?? movement.student_id
+                        ? (students.find((student) => student.id === movement.student_id)
+                            ?.student_no ?? movement.student_id)
                         : "—"}
                     </td>
                     <td>{movement.reason ?? movement.reference ?? "—"}</td>

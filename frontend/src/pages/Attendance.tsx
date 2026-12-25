@@ -110,7 +110,8 @@ export default function Attendance() {
     }
   };
 
-  const sectionName = (id: number) => sections.find((section) => section.id === id)?.name ?? `#${id}`;
+  const sectionName = (id: number) =>
+    sections.find((section) => section.id === id)?.name ?? `#${id}`;
 
   return (
     <div>

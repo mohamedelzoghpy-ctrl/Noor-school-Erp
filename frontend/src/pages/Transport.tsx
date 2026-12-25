@@ -3,12 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiFetch, apiFetchPage } from "../api/client";
 import Pagination from "../components/Pagination";
 import { useAuth } from "../auth/AuthContext";
-import type {
-  Bus,
-  Route,
-  RouteStop,
-  TransportAssignment,
-} from "../api/transportInventoryTypes";
+import type { Bus, Route, RouteStop, TransportAssignment } from "../api/transportInventoryTypes";
 
 type Student = {
   id: number;
@@ -20,8 +15,7 @@ type AcademicYear = { id: number; name: string; is_active: boolean };
 
 const PAGE_SIZE = 20;
 
-const money = (value: number | string | null | undefined) =>
-  `${Number(value ?? 0).toFixed(2)}`;
+const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
 export default function Transport() {
   const { can } = useAuth();
@@ -98,8 +92,8 @@ export default function Transport() {
   }, [loadBuses, loadRoutes, loadStudents, loadYears]);
 
   useEffect(() => {
-    void loadAssignments(assignmentPage).catch(
-      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل التسجيلات"),
+    void loadAssignments(assignmentPage).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل التسجيلات"),
     );
   }, [assignmentPage, loadAssignments]);
 
@@ -222,8 +216,7 @@ export default function Transport() {
     }
   };
 
-  const stopsOf = (routeId: number) =>
-    routes.find((route) => route.id === routeId)?.stops ?? [];
+  const stopsOf = (routeId: number) => routes.find((route) => route.id === routeId)?.stops ?? [];
 
   return (
     <div className="stack">
@@ -243,7 +236,12 @@ export default function Transport() {
           <form className="form-grid" onSubmit={(event) => void createBus(event)}>
             <label className="field">
               <span>اسم الحافلة</span>
-              <input value={busName} onChange={(event) => setBusName(event.target.value)} required minLength={2} />
+              <input
+                value={busName}
+                onChange={(event) => setBusName(event.target.value)}
+                required
+                minLength={2}
+              />
             </label>
             <label className="field">
               <span>رقم التاكسى</span>
@@ -251,7 +249,13 @@ export default function Transport() {
             </label>
             <label className="field">
               <span>السعة</span>
-              <input type="number" min="1" max="200" value={busCapacity} onChange={(event) => setBusCapacity(event.target.value)} />
+              <input
+                type="number"
+                min="1"
+                max="200"
+                value={busCapacity}
+                onChange={(event) => setBusCapacity(event.target.value)}
+              />
             </label>
             <label className="field">
               <span>السائق</span>
@@ -278,7 +282,9 @@ export default function Transport() {
             <tbody>
               {buses.length === 0 ? (
                 <tr>
-                  <td className="empty-cell" colSpan={5}>لا توجد حافلات.</td>
+                  <td className="empty-cell" colSpan={5}>
+                    لا توجد حافلات.
+                  </td>
                 </tr>
               ) : (
                 buses.map((bus) => (
@@ -306,7 +312,12 @@ export default function Transport() {
           <form className="form-grid" onSubmit={(event) => void createRoute(event)}>
             <label className="field">
               <span>اسم الخط</span>
-              <input value={routeName} onChange={(event) => setRouteName(event.target.value)} required minLength={2} />
+              <input
+                value={routeName}
+                onChange={(event) => setRouteName(event.target.value)}
+                required
+                minLength={2}
+              />
             </label>
             <label className="field">
               <span>الحافلة</span>
@@ -323,7 +334,13 @@ export default function Transport() {
             </label>
             <label className="field">
               <span>الرسوم الشهرية</span>
-              <input type="number" min="0" step="0.01" value={routeFee} onChange={(event) => setRouteFee(event.target.value)} />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={routeFee}
+                onChange={(event) => setRouteFee(event.target.value)}
+              />
             </label>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -347,7 +364,9 @@ export default function Transport() {
             <tbody>
               {routes.length === 0 ? (
                 <tr>
-                  <td className="empty-cell" colSpan={5}>لا توجد خطوط.</td>
+                  <td className="empty-cell" colSpan={5}>
+                    لا توجد خطوط.
+                  </td>
                 </tr>
               ) : (
                 routes.map((route) => (
@@ -372,10 +391,18 @@ export default function Transport() {
           <summary className="muted" style={{ cursor: "pointer" }}>
             إضافة محطة لخط
           </summary>
-          <form className="form-grid" onSubmit={(event) => void createStop(event)} style={{ marginTop: 10 }}>
+          <form
+            className="form-grid"
+            onSubmit={(event) => void createStop(event)}
+            style={{ marginTop: 10 }}
+          >
             <label className="field">
               <span>الخط</span>
-              <select value={stopRouteId} onChange={(event) => setStopRouteId(event.target.value)} required>
+              <select
+                value={stopRouteId}
+                onChange={(event) => setStopRouteId(event.target.value)}
+                required
+              >
                 <option value="">اختر الخط</option>
                 {routes.map((route) => (
                   <option key={route.id} value={route.id}>
@@ -386,11 +413,20 @@ export default function Transport() {
             </label>
             <label className="field">
               <span>اسم المحطة</span>
-              <input value={stopName} onChange={(event) => setStopName(event.target.value)} required />
+              <input
+                value={stopName}
+                onChange={(event) => setStopName(event.target.value)}
+                required
+              />
             </label>
             <label className="field">
               <span>الترتيب</span>
-              <input type="number" min="1" value={stopSeq} onChange={(event) => setStopSeq(event.target.value)} />
+              <input
+                type="number"
+                min="1"
+                value={stopSeq}
+                onChange={(event) => setStopSeq(event.target.value)}
+              />
             </label>
             <div className="form-actions">
               <button className="btn btn-primary" type="submit" disabled={busy}>
@@ -424,7 +460,11 @@ export default function Transport() {
           <form className="form-grid" onSubmit={(event) => void createAssignment(event)}>
             <label className="field">
               <span>الطالب</span>
-              <select value={assignStudentId} onChange={(event) => setAssignStudentId(event.target.value)} required>
+              <select
+                value={assignStudentId}
+                onChange={(event) => setAssignStudentId(event.target.value)}
+                required
+              >
                 <option value="">اختر الطالب</option>
                 {students.map((student) => (
                   <option key={student.id} value={student.id}>
@@ -435,7 +475,11 @@ export default function Transport() {
             </label>
             <label className="field">
               <span>السنة الدراسية</span>
-              <select value={assignYearId} onChange={(event) => setAssignYearId(event.target.value)} required>
+              <select
+                value={assignYearId}
+                onChange={(event) => setAssignYearId(event.target.value)}
+                required
+              >
                 <option value="">اختر السنة</option>
                 {years.map((year) => (
                   <option key={year.id} value={year.id}>
@@ -446,7 +490,11 @@ export default function Transport() {
             </label>
             <label className="field">
               <span>الخط</span>
-              <select value={assignRouteId} onChange={(event) => setAssignRouteId(event.target.value)} required>
+              <select
+                value={assignRouteId}
+                onChange={(event) => setAssignRouteId(event.target.value)}
+                required
+              >
                 <option value="">اختر الخط</option>
                 {routes
                   .filter((route) => route.is_active)
@@ -459,7 +507,10 @@ export default function Transport() {
             </label>
             <label className="field">
               <span>المحطة (اختياري)</span>
-              <select value={assignStopId} onChange={(event) => setAssignStopId(event.target.value)}>
+              <select
+                value={assignStopId}
+                onChange={(event) => setAssignStopId(event.target.value)}
+              >
                 <option value="">بدون محطة</option>
                 {assignRouteId
                   ? stopsOf(Number(assignRouteId))
@@ -503,8 +554,13 @@ export default function Transport() {
               <tbody>
                 {assignments.map((assignment) => (
                   <tr key={assignment.id}>
-                    <td>{assignment.student_no} — {assignment.full_name}</td>
-                    <td>{years.find((year) => year.id === assignment.academic_year_id)?.name ?? assignment.academic_year_id}</td>
+                    <td>
+                      {assignment.student_no} — {assignment.full_name}
+                    </td>
+                    <td>
+                      {years.find((year) => year.id === assignment.academic_year_id)?.name ??
+                        assignment.academic_year_id}
+                    </td>
                     <td>{assignment.route_name}</td>
                     <td>{assignment.stop_name ?? "—"}</td>
                     <td>

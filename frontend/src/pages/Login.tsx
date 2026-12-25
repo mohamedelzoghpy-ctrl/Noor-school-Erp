@@ -84,7 +84,11 @@ export default function Login() {
           {needsSetup ? "الإعداد الأول: أنشئ المدرسة وحساب المدير العام" : "سجّل الدخول للمتابعة"}
         </p>
 
-        {error && <div className="error-box">{error}</div>}
+        {error && (
+          <div className="error-box" role="alert">
+            {error}
+          </div>
+        )}
 
         {needsSetup ? (
           <form className="form" onSubmit={(event) => void submitSetup(event)}>

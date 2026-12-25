@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { apiFetch } from "../api/client";
+import { apiDownload, apiFetch } from "../api/client";
 import type { ApiPage, Student } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 
@@ -87,8 +87,7 @@ type ResultReport = {
 
 type Term = { id: number; name: string };
 
-const money = (value: number | string | null | undefined) =>
-  `${Number(value ?? 0).toFixed(2)}`;
+const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
 export default function Reports() {
   const { can } = useAuth();
@@ -117,38 +116,13 @@ export default function Reports() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const downloadCsv = async (path: string, fallbackName: string) => {
-    const response = await fetch(`/api/v1${path}`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem("school_erp_access") ?? ""}` },
-    });
-    if (!response.ok) {
-      setError("تعذر تنزيل الملف");
-      return;
+  const download = async (path: string, fallbackName: string) => {
+    setError(null);
+    try {
+      await apiDownload(path, fallbackName);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر تنزيل الملف");
     }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = fallbackName;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const downloadExport = async (path: string, fallbackName: string) => {
-    const response = await fetch(`/api/v1${path}`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem("school_erp_access") ?? ""}` },
-    });
-    if (!response.ok) {
-      setError("تعذر تنزيل الملف");
-      return;
-    }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = fallbackName;
-    anchor.click();
-    URL.revokeObjectURL(url);
   };
 
   useEffect(() => {
@@ -191,9 +165,7 @@ export default function Reports() {
       try {
         const [fees, attendance] = await Promise.all([
           apiFetch<FeeReport>(`/reports/fees?academic_year_id=${yearId}`),
-          apiFetch<AttendanceRow[]>(
-            `/reports/attendance?from_date=${fromDate}&to_date=${toDate}`,
-          ),
+          apiFetch<AttendanceRow[]>(`/reports/attendance?from_date=${fromDate}&to_date=${toDate}`),
         ]);
         setFeesReport(fees);
         setAttendanceRows(attendance);
@@ -212,7 +184,9 @@ export default function Reports() {
     }
     void apiFetch<ResultReport>(`/reports/results?term_id=${termId}`)
       .then(setResultReport)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل نتائج الفصل"));
+      .catch((err: unknown) =>
+        setError(err instanceof Error ? err.message : "تعذر تحميل نتائج الفصل"),
+      );
   }, [termId]);
 
   useEffect(() => {
@@ -234,9 +208,7 @@ export default function Reports() {
   if (!canViewReports) {
     return (
       <div className="card">
-        <p className="muted">
-          الاطلاع على التقارير يحتاج صلاحية «عرض التقارير واللوحة».
-        </p>
+        <p className="muted">الاطلاع على التقارير يحتاج صلاحية «عرض التقارير واللوحة».</p>
       </div>
     );
   }
@@ -309,7 +281,11 @@ export default function Reports() {
           </label>
           <label className="field">
             <span>من تاريخ</span>
-            <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(event) => setFromDate(event.target.value)}
+            />
           </label>
           <label className="field">
             <span>إلى تاريخ</span>
@@ -321,7 +297,7 @@ export default function Reports() {
               type="button"
               disabled={!yearId}
               onClick={() =>
-                void downloadCsv(
+                void download(
                   `/reports/attendance/export?from_date=${fromDate}&to_date=${toDate}`,
                   `attendance-${fromDate}-${toDate}.csv`,
                 )
@@ -333,7 +309,12 @@ export default function Reports() {
               className="btn btn-primary"
               type="button"
               disabled={!yearId}
-              onClick={() => void downloadCsv(`/reports/fees/export?academic_year_id=${yearId}`, `fees-${yearId}.csv`)}
+              onClick={() =>
+                void download(
+                  `/reports/fees/export?academic_year_id=${yearId}`,
+                  `fees-${yearId}.csv`,
+                )
+              }
             >
               تنزيل الرسوم CSV
             </button>
@@ -341,33 +322,89 @@ export default function Reports() {
               <button
                 className="btn btn-primary"
                 type="button"
-                onClick={() => void downloadCsv(`/reports/results/export?term_id=${termId}`, `results-${termId}.csv`)}
+                onClick={() =>
+                  void download(
+                    `/reports/results/export?term_id=${termId}`,
+                    `results-${termId}.csv`,
+                  )
+                }
               >
-                              تنزيل النتائج CSV
-            </button>
+                تنزيل النتائج CSV
+              </button>
             )}
             {yearId && (
               <>
-                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/fees/excel?academic_year_id=${yearId}`, `fees-${yearId}.xlsx`)}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() =>
+                    void download(
+                      `/reports/fees/excel?academic_year_id=${yearId}`,
+                      `fees-${yearId}.xlsx`,
+                    )
+                  }
+                >
                   Excel رسوم
                 </button>
-                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/fees/pdf?academic_year_id=${yearId}`, `fees-${yearId}.pdf`)}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() =>
+                    void download(
+                      `/reports/fees/pdf?academic_year_id=${yearId}`,
+                      `fees-${yearId}.pdf`,
+                    )
+                  }
+                >
                   PDF رسوم
                 </button>
-                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/attendance/excel?from_date=${fromDate}&to_date=${toDate}`, `attendance-${fromDate}-${toDate}.xlsx`)}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() =>
+                    void download(
+                      `/reports/attendance/excel?from_date=${fromDate}&to_date=${toDate}`,
+                      `attendance-${fromDate}-${toDate}.xlsx`,
+                    )
+                  }
+                >
                   Excel حضور
                 </button>
-                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/attendance/pdf?from_date=${fromDate}&to_date=${toDate}`, `attendance-${fromDate}-${toDate}.pdf`)}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() =>
+                    void download(
+                      `/reports/attendance/pdf?from_date=${fromDate}&to_date=${toDate}`,
+                      `attendance-${fromDate}-${toDate}.pdf`,
+                    )
+                  }
+                >
                   PDF حضور
                 </button>
               </>
             )}
             {termId && (
               <>
-                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/results/excel?term_id=${termId}`, `results-${termId}.xlsx`)}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() =>
+                    void download(
+                      `/reports/results/excel?term_id=${termId}`,
+                      `results-${termId}.xlsx`,
+                    )
+                  }
+                >
                   Excel نتائج
                 </button>
-                <button className="btn" type="button" onClick={() => void downloadExport(`/reports/results/pdf?term_id=${termId}`, `results-${termId}.pdf`)}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() =>
+                    void download(`/reports/results/pdf?term_id=${termId}`, `results-${termId}.pdf`)
+                  }
+                >
                   PDF نتائج
                 </button>
                 <label className="field" style={{ margin: 0 }}>
@@ -389,7 +426,7 @@ export default function Reports() {
                   type="button"
                   disabled={!cardStudentId}
                   onClick={() =>
-                    void downloadExport(
+                    void download(
                       `/reports/report-card/pdf?student_id=${cardStudentId}&term_id=${termId}`,
                       `report-card-${cardStudentId}-${termId}.pdf`,
                     )
@@ -439,12 +476,16 @@ export default function Reports() {
                 <tbody>
                   {feesReport.rows.length === 0 ? (
                     <tr>
-                      <td className="empty-cell" colSpan={5}>لا توجد بيانات.</td>
+                      <td className="empty-cell" colSpan={5}>
+                        لا توجد بيانات.
+                      </td>
                     </tr>
                   ) : (
                     feesReport.rows.map((row) => (
                       <tr key={row.student_id}>
-                        <td>{row.student_no} — {row.full_name}</td>
+                        <td>
+                          {row.student_no} — {row.full_name}
+                        </td>
                         <td>{money(row.invoiced)}</td>
                         <td>{money(row.paid)}</td>
                         <td>{money(row.outstanding)}</td>
@@ -477,7 +518,9 @@ export default function Reports() {
                 <tbody>
                   {resultReport.subjects.length === 0 ? (
                     <tr>
-                      <td className="empty-cell" colSpan={5}>لا توجد نتائج لهذا الفصل.</td>
+                      <td className="empty-cell" colSpan={5}>
+                        لا توجد نتائج لهذا الفصل.
+                      </td>
                     </tr>
                   ) : (
                     resultReport.subjects.map((subject) => (
@@ -507,14 +550,22 @@ export default function Reports() {
                 <tbody>
                   {resultReport.rows.length === 0 ? (
                     <tr>
-                      <td className="empty-cell" colSpan={5}>لا توجد نتائج.</td>
+                      <td className="empty-cell" colSpan={5}>
+                        لا توجد نتائج.
+                      </td>
                     </tr>
                   ) : (
                     resultReport.rows.map((row, index) => (
                       <tr key={`${row.student_id}-${row.subject_id}-${index}`}>
-                        <td>{row.student_no} — {row.full_name}</td>
+                        <td>
+                          {row.student_no} — {row.full_name}
+                        </td>
                         <td>{row.subject_name}</td>
-                        <td>{row.weighted_score === null ? "—" : Number(row.weighted_score).toFixed(2)}</td>
+                        <td>
+                          {row.weighted_score === null
+                            ? "—"
+                            : Number(row.weighted_score).toFixed(2)}
+                        </td>
                         <td>{row.letter ?? "—"}</td>
                         <td>{row.is_pass === null ? "—" : row.is_pass ? "نعم" : "لا"}</td>
                       </tr>
@@ -528,7 +579,9 @@ export default function Reports() {
       </section>
 
       <section className="card">
-        <h3>حضور الطلاب ({fromDate} → {toDate}) — {attendanceRows.length} سجل</h3>
+        <h3>
+          حضور الطلاب ({fromDate} → {toDate}) — {attendanceRows.length} سجل
+        </h3>
         <div className="table-card">
           <table className="table">
             <thead>
@@ -544,12 +597,16 @@ export default function Reports() {
             <tbody>
               {attendanceRows.length === 0 ? (
                 <tr>
-                  <td className="empty-cell" colSpan={6}>لا توجد سجلات في هذا الفاصل.</td>
+                  <td className="empty-cell" colSpan={6}>
+                    لا توجد سجلات في هذا الفاصل.
+                  </td>
                 </tr>
               ) : (
                 attendanceRows.map((row) => (
                   <tr key={row.student_id}>
-                    <td>{row.student_no} — {row.full_name}</td>
+                    <td>
+                      {row.student_no} — {row.full_name}
+                    </td>
                     <td>{row.present}</td>
                     <td>{row.absent}</td>
                     <td>{row.late}</td>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { apiFetch } from "../api/client";
+import { apiDownload, apiFetch } from "../api/client";
 import type { ApiPage, Student } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import AttachmentsPanel from "../components/AttachmentsPanel";
@@ -36,6 +36,7 @@ export default function Students() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -99,20 +100,7 @@ export default function Students() {
   const handleDownloadTemplate = async () => {
     setError(null);
     try {
-      const access = localStorage.getItem("school_erp_access");
-      const res = await fetch("/api/v1/students/import-template", {
-        headers: access ? { Authorization: `Bearer ${access}` } : {},
-      });
-      if (!res.ok) throw new Error("تعذر تنزيل النموذج");
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "students_import_template.xlsx";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      await apiDownload("/students/import-template", "students_import_template.xlsx");
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر تنزيل النموذج");
     }
@@ -121,25 +109,19 @@ export default function Students() {
   const handleImportFile = async (file: File) => {
     setImporting(true);
     setError(null);
+    setNotice(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
-      const access = localStorage.getItem("school_erp_access");
-      const res = await fetch("/api/v1/students/import", {
+      const result = await apiFetch<{ created: number; skipped: number }>("/students/import", {
         method: "POST",
-        headers: access ? { Authorization: `Bearer ${access}` } : {},
         body: formData,
       });
-      if (!res.ok) {
-        throw new Error("تعذر استيراد الملف");
-      }
-      const result = (await res.json()) as { created: number; skipped: number };
       await fetchStudents(1, "");
       setPage(1);
       setSearch("");
       setSearchInput("");
-      setError(null);
-      alert(`تم إنشاء ${result.created}، تم تخطي ${result.skipped}`);
+      setNotice(`تم إنشاء ${result.created}، تم تخطي ${result.skipped}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر استيراد الملف");
     } finally {
@@ -174,11 +156,7 @@ export default function Students() {
             >
               {importing ? "جارٍ الاستيراد..." : "استيراد Excel"}
             </button>
-            <button
-              className="btn"
-              type="button"
-              onClick={() => void handleDownloadTemplate()}
-            >
+            <button className="btn" type="button" onClick={() => void handleDownloadTemplate()}>
               نموذج الاستيراد
             </button>
             <input
@@ -195,7 +173,16 @@ export default function Students() {
         )}
       </div>
 
-      {error && <div className="error-box">{error}</div>}
+      {error && (
+        <div className="error-box" role="alert">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="success-box" role="status">
+          {notice}
+        </div>
+      )}
 
       {showForm && canManage && (
         <form className="card form-grid" onSubmit={(event) => void submitStudent(event)}>
@@ -281,7 +268,7 @@ export default function Students() {
                   <td>{student.student_no}</td>
                   <td>{student.full_name}</td>
                   <td>
-                    {student.gender ? GENDER_LABELS[student.gender] ?? student.gender : "—"}
+                    {student.gender ? (GENDER_LABELS[student.gender] ?? student.gender) : "—"}
                   </td>
                   <td>{student.birth_date ?? "—"}</td>
                   <td>
@@ -290,7 +277,11 @@ export default function Students() {
                     </span>
                   </td>
                   <td>
-                    <button className="btn" type="button" onClick={() => setAttachmentsStudent(student)}>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => setAttachmentsStudent(student)}
+                    >
                       مرفقات
                     </button>
                   </td>

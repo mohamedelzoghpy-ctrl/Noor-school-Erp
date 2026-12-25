@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { apiFetch } from "../api/client";
+import { apiDownload, apiFetch } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 
 type Attachment = {
@@ -51,13 +51,7 @@ export default function AttachmentsPanel({
       formData.append("entity_type", entityType);
       formData.append("entity_id", String(entityId));
       formData.append("file", file);
-      const access = localStorage.getItem("school_erp_access");
-      const res = await fetch("/api/v1/attachments", {
-        method: "POST",
-        headers: access ? { Authorization: `Bearer ${access}` } : {},
-        body: formData,
-      });
-      if (!res.ok) throw new Error("تعذر رفع الملف");
+      await apiFetch("/attachments", { method: "POST", body: formData });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر رفع الملف");
@@ -78,22 +72,10 @@ export default function AttachmentsPanel({
   };
 
   const handleDownload = (id: number) => {
-    const access = localStorage.getItem("school_erp_access");
-    const url = `/api/v1/attachments/${id}/download`;
-    // Simple navigation; token in header not possible, use fetch+blob
     void (async () => {
       try {
-        const res = await fetch(url, {
-          headers: access ? { Authorization: `Bearer ${access}` } : {},
-        });
-        if (!res.ok) throw new Error("تعذر تنزيل الملف");
-        const blob = await res.blob();
-        const objectUrl = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = objectUrl;
-        a.download = items.find((i) => i.id === id)?.filename ?? "file";
-        a.click();
-        URL.revokeObjectURL(objectUrl);
+        const fallback = items.find((item) => item.id === id)?.filename ?? "file";
+        await apiDownload(`/attachments/${id}/download`, fallback);
       } catch (err) {
         setError(err instanceof Error ? err.message : "تعذر تنزيل الملف");
       }

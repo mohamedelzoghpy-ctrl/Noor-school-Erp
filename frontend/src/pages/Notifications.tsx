@@ -247,7 +247,11 @@ export default function Notifications() {
             <span>النص</span>
             <textarea value={body} onChange={(event) => setBody(event.target.value)} rows={3} />
           </label>
-          {usersMessage && <p className="muted" style={{ marginTop: 8 }}>{usersMessage}</p>}
+          {usersMessage && (
+            <p className="muted" style={{ marginTop: 8 }}>
+              {usersMessage}
+            </p>
+          )}
         </section>
       )}
 

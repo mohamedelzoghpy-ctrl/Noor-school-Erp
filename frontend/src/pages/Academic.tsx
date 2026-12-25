@@ -21,7 +21,11 @@ export default function Academic() {
   const [sections, setSections] = useState<Section[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [attachmentsTarget, setAttachmentsTarget] = useState<{ type: string; id: number; name: string } | null>(null);
+  const [attachmentsTarget, setAttachmentsTarget] = useState<{
+    type: string;
+    id: number;
+    name: string;
+  } | null>(null);
 
   const [yearForm, setYearForm] = useState(EMPTY_YEAR);
   const [levelForm, setLevelForm] = useState(EMPTY_LEVEL);
@@ -255,7 +259,11 @@ export default function Academic() {
                       )}
                     </td>
                     <td>
-                      <button className="btn btn-small" type="button" onClick={() => void toggleTerms(year.id)}>
+                      <button
+                        className="btn btn-small"
+                        type="button"
+                        onClick={() => void toggleTerms(year.id)}
+                      >
                         {termsYearId === year.id ? "إخفاء" : "الفصول"}
                       </button>
                     </td>
@@ -312,7 +320,9 @@ export default function Academic() {
                   <input
                     type="date"
                     value={termForm.start_date}
-                    onChange={(event) => setTermForm({ ...termForm, start_date: event.target.value })}
+                    onChange={(event) =>
+                      setTermForm({ ...termForm, start_date: event.target.value })
+                    }
                     required
                   />
                 </label>
@@ -571,7 +581,10 @@ export default function Academic() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={4 + (canViewAttachments ? 1 : 0) + (canManage ? 1 : 0)} className="empty-cell">
+                  <td
+                    colSpan={4 + (canViewAttachments ? 1 : 0) + (canManage ? 1 : 0)}
+                    className="empty-cell"
+                  >
                     لا توجد أقسام
                   </td>
                 </tr>
@@ -697,7 +710,10 @@ export default function Academic() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={5 + (canViewAttachments ? 1 : 0) + (canManage ? 1 : 0)} className="empty-cell">
+                  <td
+                    colSpan={5 + (canViewAttachments ? 1 : 0) + (canManage ? 1 : 0)}
+                    className="empty-cell"
+                  >
                     لا توجد مواد
                   </td>
                 </tr>

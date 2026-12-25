@@ -29,6 +29,8 @@ from app.core.config import get_settings, validate_runtime_settings
 settings = get_settings()
 validate_runtime_settings(settings)
 
+API_PREFIX = "/api/v1"
+
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
@@ -51,7 +53,26 @@ async def add_request_id(request: Request, call_next):
     response.headers["X-Request-ID"] = request_id
     return response
 
-API_PREFIX = "/api/v1"
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
+API_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    # JSON/API responses never need to load resources; docs pages keep their own asset policy.
+    if request.url.path.startswith(API_PREFIX):
+        response.headers.setdefault("Content-Security-Policy", API_CSP)
+    return response
+
 app.include_router(health_router, prefix=API_PREFIX)
 app.include_router(auth.router, prefix=API_PREFIX)
 app.include_router(audit.router, prefix=API_PREFIX)

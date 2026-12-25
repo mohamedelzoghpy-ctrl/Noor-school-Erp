@@ -17,7 +17,13 @@ type UserRow = {
   must_change_password: boolean;
 };
 
-type Role = { id: number; code: string; name: string; description: string | null; is_system: boolean };
+type Role = {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  is_system: boolean;
+};
 
 type Permission = { code: string; module: string; name_ar: string | null };
 
@@ -445,7 +451,12 @@ export default function Users() {
               </label>
             ))}
           </div>
-          <button className="btn btn-primary" type="button" onClick={() => void saveRolePerms()} disabled={permBusy}>
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={() => void saveRolePerms()}
+            disabled={permBusy}
+          >
             {permBusy ? "جارٍ الحفظ..." : "حفظ الصلاحيات"}
           </button>
         </section>

@@ -136,6 +136,18 @@ npm run dev
   ```
   من الجهاز يمكن تمرير `--base-url http://127.0.0.1:8001` و`python backend/scripts/bench_api.py`.
 
+## الواجهة (الموجة 3)
+
+- **تغيير كلمة المرور الإلزامي:** إذا كان `must_change_password` مفعّلًا على الحساب فكل المسارات تقود إلى `/change-password` حتى إتمام التغيير (`src/auth/guards.tsx`). رابط «تغيير كلمة المرور» متاح لكل المستخدمين في الشريط العلوي، وبعد التغيير تُستبدل الرموز وتُحدَّث بيانات الحساب.
+- **تحديث الرموز (Single-flight):** عند تعدد الطلبات التي ترجع 401 يُنفَّذ طلب تحديث واحد فقط لـ `/auth/refresh` وتنتظر بقية الطلبات نتيجته، ثم تُعاد المحاولة بالرمز الجديد. إذا فشل التحديث تُمسح الرموز ويُغلَق الحساب في الواجهة (حدث `school-erp:auth-expired`).
+- **تنزيل موحّد:** `apiDownload(path, fallbackName)` في `src/api/client.ts` يستخدم نفس مسار المصادقة/التحديث، ويقرأ اسم الملف من `Content-Disposition`، ويعرض رسالة الخطأ من الخادم عند الفشل (التقارير، PDF الفواتير، المرفقات، نموذج الاستيراد). الرفع الجماعي (الاستيراد/المرفقات) يمر أيضًا عبر `apiFetch` مع `FormData` دون فرض `Content-Type: application/json`.
+- **الإشعارات للجميع:** رابط «الإشعارات» ظاهر في القائمة لكل مستخدم مصادَق (قراءة إشعاراته وتعليمها كمقروءة)، وقسم الإرسال يظهر فقط لمن يملك `notifications.manage`.
+- **ترويسات الأمان وCSP:** كل استجابات `/api/*` تحمل `X-Content-Type-Options: nosniff`، `X-Frame-Options: DENY`، `Referrer-Policy: strict-origin-when-cross-origin`، `Permissions-Policy` و`Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. بناء الواجهة (`npm run build`) يحقن وسم CSP في `index.html` (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'`)، وخادم التطوير/المعاينة يرسل ترويسات `nosniff`/`X-Frame-Options`/`Referrer-Policy`.
+- **إمكانية الوصول:** رابط «تخطَّ إلى المحتوى»، `aria-label` و`aria-expanded` لقائمة التنقل، `role="alert"`/`role="status"` لرسائل الخطأ والنجاح، مؤشر تركيز واضح، واحترام `prefers-reduced-motion`.
+- **الجودة:** 
+  - `npm run lint` (ESLint 9 + typescript-eslint + react-hooks)، `npm run format:check` (Prettier)، `npm run test` (Vitest + React Testing Library + jsdom)، `npm run build`.
+  - تغطي الاختبارات: التحديث أحادي التنفيذ، انتهاء الجلسة، رفع `FormData`، أخطاء الـ API، التنزيل من `Content-Disposition`، الترقيم، بوابة تغيير كلمة المرور، وظهور الإشعارات لكل المستخدمين.
+
 ## الأمان والتشغيل
 
 - **فحص الإعدادات عند الإقلاع:** في `ENVIRONMENT=production` يرفض الخادم الإقلاع إذا كان `JWT_SECRET` هو الافتراضي أو أقصر من 32 حرفًا، أو `CORS_ORIGINS` يحتوي `*`، أو `PAYMENT_PROVIDER` يساوي `mock`/فارغًا، أو `PAYMENT_WEBHOOK_SECRET` فارغًا. كذلك ويب هوك المدفوعات يرفض أي طلب إذا كان السر فارغًا في الإنتاج.
@@ -188,7 +200,7 @@ npm run dev
 - **المرفقات:** `POST/GET/DELETE /api/v1/attachments` (تخزين محلي في `UPLOAD_DIR`).
 - **البريد (SMTP):** إعدادات SMTP_* في `.env`؛ `send_email=true` في إرسال إشعار (BackgroundTasks).
 - **تصدير PDF:** زر «طباعة / PDF» في صفحة التقارير (طباعة المتصفح).
-- **CI/CD:** `.github/workflows/ci.yml` (pytest + build).
+- **CI/CD:** `.github/workflows/ci.yml` (pytest مع تغطية 80% + اختبارات PostgreSQL + lint/format/test/build للواجهة).
 - **مدفوعات إلكترونية (بوابة):** `POST /api/v1/portal/invoices/{id}/pay-online` (مزود `mock` للتطوير) + `POST /api/v1/payments/webhook`.
 - **طابور خلفي (RQ + Redis):** خدمة `worker` في docker-compose; إشعارات البريد تُضاف إلى الطابور عند توفر Redis.
 - **فهارس أداء:** ترحيل `0010_performance_indexes`.

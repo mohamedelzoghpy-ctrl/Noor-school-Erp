@@ -65,18 +65,22 @@ export default function PrintPreviewButton({
             onClick={(event) => event.stopPropagation()}
             style={{ maxWidth: 960, width: "95%" }}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8 }}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                marginBottom: 12,
+                gap: 8,
+              }}
+            >
               <h3 style={{ margin: 0 }}>معاينة الطباعة</h3>
               <button className="btn" type="button" onClick={() => setPreview(null)}>
                 ✕ إغلاق
               </button>
             </div>
             <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-              <button
-                className="btn btn-primary"
-                type="button"
-                onClick={() => printNow(preview)}
-              >
+              <button className="btn btn-primary" type="button" onClick={() => printNow(preview)}>
                 🖨️ اطبع الآن
               </button>
             </div>
