@@ -14,8 +14,7 @@ function jsonResponse(body: unknown) {
 
 describe("Layout", () => {
   it("shows notifications and password links to every authenticated user", async () => {
-    localStorage.setItem("school_erp_access", "access");
-    localStorage.setItem("school_erp_refresh", "refresh");
+    localStorage.setItem("school_erp_session", "1");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>

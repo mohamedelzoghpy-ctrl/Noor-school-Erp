@@ -59,7 +59,7 @@ describe("ChangePassword", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("submits the change, stores the new tokens and refreshes the profile", async () => {
+  it("submits the change, keeps the session and refreshes the profile", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/v1/auth/change-password") {
@@ -101,8 +101,7 @@ describe("ChangePassword", () => {
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent("تم تغيير كلمة المرور"),
     );
-    expect(tokenStore.access).toBe("new-access");
-    expect(tokenStore.refresh).toBe("new-refresh");
+    expect(tokenStore.hasSession).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

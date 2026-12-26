@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     const load = async () => {
-      if (!tokenStore.access) {
+      if (!tokenStore.hasSession) {
         setLoading(false);
         return;
       }
@@ -75,7 +75,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const applyAuth = useCallback((data: AuthResponse) => {
-    tokenStore.set(data.access_token, data.refresh_token);
+    // Tokens are set as HttpOnly cookies by the API; only a login hint is stored here.
+    tokenStore.set();
     setMe(data.user);
   }, []);
 
@@ -112,14 +113,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    const refresh = tokenStore.refresh;
     try {
-      if (refresh) {
-        await apiFetch("/auth/logout", {
-          method: "POST",
-          body: JSON.stringify({ refresh_token: refresh }),
-        });
-      }
+      // The API reads the refresh cookie, revokes the sessions and clears the cookies.
+      await apiFetch("/auth/logout", { method: "POST", body: "{}" });
     } catch {
       // الخروج المحلي يكفي
     }
@@ -128,14 +124,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
-    const tokens = await apiFetch<ChangePasswordResponse>("/auth/change-password", {
+    await apiFetch<ChangePasswordResponse>("/auth/change-password", {
       method: "POST",
       body: JSON.stringify({
         current_password: currentPassword,
         new_password: newPassword,
       }),
     });
-    tokenStore.set(tokens.access_token, tokens.refresh_token);
+    tokenStore.set();
     const profile = await apiFetch<Me>("/auth/me");
     setMe(profile);
   }, []);

@@ -28,8 +28,7 @@ function meResponse(mustChangePassword: boolean, permissions: string[] = ["grade
 
 describe("RequirePasswordChanged", () => {
   it("redirects to change-password while the flag is set", async () => {
-    localStorage.setItem("school_erp_access", "access");
-    localStorage.setItem("school_erp_refresh", "refresh");
+    localStorage.setItem("school_erp_session", "1");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => meResponse(true)),
@@ -58,8 +57,7 @@ describe("RequirePasswordChanged", () => {
   });
 
   it("renders children once the user changed the password", async () => {
-    localStorage.setItem("school_erp_access", "access");
-    localStorage.setItem("school_erp_refresh", "refresh");
+    localStorage.setItem("school_erp_session", "1");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => meResponse(false)),
@@ -88,8 +86,7 @@ describe("RequirePasswordChanged", () => {
 
 describe("RequirePermission", () => {
   it("redirects home when the user lacks the permission", async () => {
-    localStorage.setItem("school_erp_access", "access");
-    localStorage.setItem("school_erp_refresh", "refresh");
+    localStorage.setItem("school_erp_session", "1");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => meResponse(false, ["grades.view"])),
@@ -118,8 +115,7 @@ describe("RequirePermission", () => {
   });
 
   it("renders the page when the user holds the permission", async () => {
-    localStorage.setItem("school_erp_access", "access");
-    localStorage.setItem("school_erp_refresh", "refresh");
+    localStorage.setItem("school_erp_session", "1");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => meResponse(false, ["reports.view"])),

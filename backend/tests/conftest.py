@@ -15,6 +15,8 @@ os.environ.setdefault("ITEST_DB_NAME", "school_erp_itest")
 # قيم اختبارية سريعة قبل تحميل الإعدادات
 os.environ.setdefault("PASSWORD_ITERATIONS", "1000")
 os.environ.setdefault("JWT_SECRET", "test-secret-key")
+# Existing tests authenticate with bearer headers; cookie-session tests enable it explicitly.
+os.environ.setdefault("COOKIE_AUTH_ENABLED", "0")
 
 from typing import Iterator  # noqa: E402
 

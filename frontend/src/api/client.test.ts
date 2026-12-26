@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AUTH_EXPIRED_EVENT,
@@ -16,22 +16,34 @@ function jsonResponse(body: unknown, status = 200, headers: Record<string, strin
   });
 }
 
+function clearCookies() {
+  for (const part of document.cookie.split(";")) {
+    const name = part.split("=")[0]?.trim();
+    if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+  }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  tokenStore.clear();
+  clearCookies();
+});
+
 describe("api client", () => {
-  it("shares a single refresh request between concurrent 401 responses", async () => {
-    tokenStore.set("old-access", "old-refresh");
+  it("shares a single cookie refresh request between concurrent 401 responses", async () => {
+    tokenStore.set();
     let refreshCalls = 0;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/v1/auth/refresh") {
         refreshCalls += 1;
         await new Promise((resolve) => setTimeout(resolve, 5));
         return jsonResponse({ access_token: "new-access", refresh_token: "new-refresh" });
       }
-      const authorization = new Headers(init?.headers).get("Authorization");
-      if (authorization === "Bearer new-access") {
-        return jsonResponse({ ok: true, url });
+      if (refreshCalls === 0) {
+        return jsonResponse({ detail: "انتهت الجلسة" }, 401);
       }
-      return jsonResponse({ detail: "انتهت الجلسة" }, 401);
+      return jsonResponse({ ok: true, url });
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -43,32 +55,11 @@ describe("api client", () => {
     expect(refreshCalls).toBe(1);
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(true);
-    expect(tokenStore.access).toBe("new-access");
-    expect(tokenStore.refresh).toBe("new-refresh");
+    expect(tokenStore.hasSession).toBe(true);
   });
 
-  it("clears tokens and emits auth-expired when refresh is rejected", async () => {
-    tokenStore.set("expired-access", "reused-refresh");
-    const events: string[] = [];
-    const listener = (event: Event) => events.push(event.type);
-    window.addEventListener(AUTH_EXPIRED_EVENT, listener);
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === "/api/v1/auth/refresh") {
-        return jsonResponse({ detail: "invalid refresh token" }, 401);
-      }
-      return jsonResponse({ detail: "expired" }, 401);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(apiFetch("/auth/me")).rejects.toBeInstanceOf(ApiError);
-    expect(tokenStore.access).toBeNull();
-    expect(tokenStore.refresh).toBeNull();
-    expect(events).toContain(AUTH_EXPIRED_EVENT);
-    window.removeEventListener(AUTH_EXPIRED_EVENT, listener);
-  });
-
-  it("does not force a JSON content type for FormData uploads", async () => {
-    tokenStore.set("access", "refresh");
+  it("sends the CSRF cookie as a header for writes and keeps FormData content type", async () => {
+    document.cookie = "school_erp_csrf=csrf-token";
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       jsonResponse({ created: 1 }, 201),
     );
@@ -81,11 +72,39 @@ describe("api client", () => {
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
     const headers = new Headers(init.headers);
     expect(headers.get("Content-Type")).toBeNull();
-    expect(headers.get("Authorization")).toBe("Bearer access");
+    expect(headers.get("X-CSRF-Token")).toBe("csrf-token");
+    expect(headers.get("Authorization")).toBeNull();
+    expect(init.credentials).toBe("same-origin");
+  });
+
+  it("clears the session and emits auth-expired when refresh is rejected", async () => {
+    tokenStore.set();
+    document.cookie = "school_erp_csrf=csrf-token";
+    const events: string[] = [];
+    const listener = (event: Event) => events.push(event.type);
+    window.addEventListener(AUTH_EXPIRED_EVENT, listener);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input) === "/api/v1/auth/refresh") {
+        return jsonResponse({ detail: "invalid refresh token" }, 401);
+      }
+      return jsonResponse({ detail: "expired" }, 401);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(apiFetch("/auth/me")).rejects.toBeInstanceOf(ApiError);
+    expect(tokenStore.hasSession).toBe(false);
+    expect(events).toContain(AUTH_EXPIRED_EVENT);
+    window.removeEventListener(AUTH_EXPIRED_EVENT, listener);
+
+    const refreshCall = fetchMock.mock.calls.find(
+      ([url]) => String(url) === "/api/v1/auth/refresh",
+    );
+    const refreshInit = refreshCall?.[1] as RequestInit;
+    expect(new Headers(refreshInit.headers).get("X-CSRF-Token")).toBe("csrf-token");
+    expect(refreshInit.credentials).toBe("same-origin");
   });
 
   it("surfaces string and validation error details", async () => {
-    tokenStore.set("access", "refresh");
     vi.stubGlobal(
       "fetch",
       vi
@@ -106,8 +125,7 @@ describe("api client", () => {
     });
   });
 
-  it("downloads with auth and uses the server filename", async () => {
-    tokenStore.set("access", "refresh");
+  it("downloads with the session cookie and uses the server filename", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       jsonResponse({ detail: "should not be json" }, 200, {
         "Content-Type": "application/pdf",
@@ -127,14 +145,14 @@ describe("api client", () => {
     expect(name).toBe("invoice-12.pdf");
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(createObjectURL).toHaveBeenCalledTimes(1);
-    const headers = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers);
-    expect(headers.get("Authorization")).toBe("Bearer access");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.credentials).toBe("same-origin");
+    expect(new Headers(init.headers).get("Authorization")).toBeNull();
     const anchor = clickSpy.mock.instances[0] as unknown as HTMLAnchorElement;
     expect(anchor.download).toBe("invoice-12.pdf");
   });
 
   it("falls back to the default download name and parses UTF-8 filenames", async () => {
-    tokenStore.set("access", "refresh");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>

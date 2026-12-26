@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -43,7 +44,11 @@ function renderLogin() {
 }
 
 describe("Login", () => {
-  it("logs in, stores tokens, and goes to the dashboard", async () => {
+  beforeEach(() => {
+    tokenStore.clear();
+  });
+
+  it("logs in, starts the session, and goes to the dashboard", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/v1/auth/bootstrap/status") {
@@ -72,8 +77,7 @@ describe("Login", () => {
     fireEvent.click(screen.getByRole("button", { name: "تسجيل الدخول" }));
 
     expect(await screen.findByText("الرئيسية")).toBeInTheDocument();
-    await waitFor(() => expect(tokenStore.access).toBe("access-1"));
-    expect(tokenStore.refresh).toBe("refresh-1");
+    await waitFor(() => expect(tokenStore.hasSession).toBe(true));
   });
 
   it("shows the server error when the credentials are wrong", async () => {
@@ -97,6 +101,6 @@ describe("Login", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "اسم المستخدم أو كلمة المرور غير صحيحة",
     );
-    expect(tokenStore.access).toBeNull();
+    expect(tokenStore.hasSession).toBe(false);
   });
 });

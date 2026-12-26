@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.cookies import (
+    clear_auth_cookies,
+    enforce_csrf_for_cookie_auth,
+    set_auth_cookies,
+)
 from app.core.deps import get_current_user, get_user_permissions
 from app.core.rate_limit import (
     check_login_throttle,
@@ -92,6 +97,7 @@ def bootstrap_status(db: Session = Depends(get_db)) -> BootstrapStatus:
 @router.post("/bootstrap", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def bootstrap(
     payload: BootstrapRequest,
+    response: Response,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limit),
 ) -> AuthResponse:
@@ -123,6 +129,7 @@ def bootstrap(
     )
     db.commit()
     db.refresh(admin)
+    set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
     return AuthResponse(**tokens.model_dump(), user=_build_me(db, admin))
 
 
@@ -130,6 +137,7 @@ def bootstrap(
 def login(
     payload: LoginRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limit),
 ) -> AuthResponse:
@@ -186,21 +194,37 @@ def login(
     )
     db.commit()
     db.refresh(user)
+    set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
     return AuthResponse(**tokens.model_dump(), user=_build_me(db, user))
 
 
 @router.post("/refresh", response_model=TokenPair)
 def refresh(
     payload: RefreshRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limit),
 ) -> TokenPair:
     """يدوّر رمز التحديث: يلغي القديم ويصدر زوجًا جديدًا.
 
+    يقبل الرمز من الجسم (API) أو من كوكي HttpOnly (المتصفح مع ترويسة CSRF).
     إعادة استخدام رمز مُدوَّر تُعامَل كسرقة محتملة: تُلغى كل جلسات المستخدم.
     """
+    settings = get_settings()
+    refresh_token = payload.refresh_token
+    via_cookie = False
+    if not refresh_token and settings.cookie_auth_enabled:
+        refresh_token = request.cookies.get(settings.refresh_cookie_name)
+        via_cookie = bool(refresh_token)
+    if not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="رمز التحديث غير صالح"
+        )
+    if via_cookie:
+        enforce_csrf_for_cookie_auth(request)
     try:
-        data = decode_token(payload.refresh_token)
+        data = decode_token(refresh_token)
     except InvalidTokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="رمز التحديث غير صالح"
@@ -251,18 +275,26 @@ def refresh(
     stored.revoked_at = datetime.now(timezone.utc)
     tokens = _issue_tokens(db, user)
     db.commit()
+    set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
     return tokens
 
 
 @router.post("/logout", response_model=Message)
 def logout(
     payload: LogoutRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limit),
 ) -> Message:
-    """تسجيل الخروج يلغي جلسات المستخدم كلها (access و refresh)."""
+    """تسجيل الخروج يلغي جلسات المستخدم كلها (access و refresh) ويمسح الكوكيز."""
+    settings = get_settings()
+    refresh_token = payload.refresh_token or request.cookies.get(settings.refresh_cookie_name)
+    clear_auth_cookies(response)
+    if not refresh_token:
+        return Message(detail="تم تسجيل الخروج")
     try:
-        data = decode_token(payload.refresh_token)
+        data = decode_token(refresh_token)
     except InvalidTokenError:
         return Message(detail="تم تسجيل الخروج")
 
@@ -283,6 +315,7 @@ def logout(
 @router.post("/change-password", response_model=TokenPair)
 def change_password(
     payload: ChangePasswordRequest,
+    response: Response,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limit),
@@ -314,6 +347,7 @@ def change_password(
         entity_id=str(user.id),
     )
     db.commit()
+    set_auth_cookies(response, tokens.access_token, tokens.refresh_token)
     return tokens
 
 

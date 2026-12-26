@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from typing import Callable, Set
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.core.cookies import enforce_csrf_for_cookie_auth
 from app.core.security import InvalidTokenError, decode_token
 from app.db.session import get_db
 from app.models import Permission, RolePermission, User
@@ -15,18 +17,31 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    """Authenticate the bearer token. Does not enforce password change yet."""
-    if credentials is None:
+    """Authenticate the bearer token or the HttpOnly session cookie.
+
+    Cookie-authenticated state changes must carry the CSRF header.
+    Does not enforce password change yet.
+    """
+    settings = get_settings()
+    token = credentials.credentials if credentials is not None else None
+    via_cookie = False
+    if token is None and settings.cookie_auth_enabled:
+        token = request.cookies.get(settings.access_cookie_name)
+        via_cookie = bool(token)
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="مطلوب تسجيل الدخول",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if via_cookie:
+        enforce_csrf_for_cookie_auth(request)
     try:
-        payload = decode_token(credentials.credentials)
+        payload = decode_token(token)
     except InvalidTokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

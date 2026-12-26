@@ -28,6 +28,29 @@ def test_health_reports_database_up(client: TestClient) -> None:
     assert body["database"] == "up"
 
 
+def test_health_returns_503_when_database_is_down(client: TestClient) -> None:
+    from app.db.session import get_db
+    from app.main import app
+
+    class BrokenDB:
+        def execute(self, *args, **kwargs):
+            raise RuntimeError("database down")
+
+    previous = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = lambda: BrokenDB()
+    try:
+        response = client.get("/api/v1/health")
+        assert response.status_code == 503
+        body = response.json()
+        assert body["status"] == "degraded"
+        assert body["database"] == "down"
+    finally:
+        if previous is not None:
+            app.dependency_overrides[get_db] = previous
+        else:
+            app.dependency_overrides.pop(get_db, None)
+
+
 def test_core_models_create_tables() -> None:
     """النماذج صالحة وقابلة لإنشاء الجداول."""
     engine = create_engine("sqlite://", poolclass=StaticPool)

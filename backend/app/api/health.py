@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -15,8 +16,11 @@ def liveness() -> dict:
 
 
 @router.get("")
-def health(db: Session = Depends(get_db)) -> dict:
-    """فحص جاهزية: يتحقق من الاتصال بقاعدة البيانات."""
+def health(db: Session = Depends(get_db)) -> JSONResponse:
+    """فحص جاهزية: يتحقق من الاتصال بقاعدة البيانات.
+
+    يرجع 200 عند الجاهزية و503 عند التدهور (degraded) حتى تلتقطه المراقبة.
+    """
     settings = get_settings()
     database = "up"
     try:
@@ -24,10 +28,11 @@ def health(db: Session = Depends(get_db)) -> dict:
     except Exception:  # noqa: BLE001
         database = "down"
 
-    return {
+    payload = {
         "status": "ok" if database == "up" else "degraded",
         "database": database,
         "app": settings.app_name,
         "version": settings.app_version,
         "environment": settings.environment,
     }
+    return JSONResponse(status_code=200 if database == "up" else 503, content=payload)

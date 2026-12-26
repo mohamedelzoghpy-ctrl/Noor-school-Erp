@@ -23,6 +23,13 @@ class Settings(BaseSettings):
     refresh_token_days: int = 7
     password_iterations: int = 600_000
 
+    # Browser sessions: HttpOnly cookies + double-submit CSRF cookie.
+    cookie_auth_enabled: bool = True
+    access_cookie_name: str = "school_erp_access"
+    refresh_cookie_name: str = "school_erp_refresh"
+    csrf_cookie_name: str = "school_erp_csrf"
+    csrf_header_name: str = "X-CSRF-Token"
+
     # Comma-separated IPs/CIDRs of reverse proxies whose X-Forwarded-For is trusted.
     # Empty means: never trust forwarded headers (use the TCP peer address).
     trusted_proxies: str = ""
@@ -58,6 +65,11 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def cookie_secure(self) -> bool:
+        """Secure cookies in production; plain HTTP works in development."""
+        return (self.environment or "").strip().lower() == "production"
 
 
 def validate_runtime_settings(settings: Settings) -> None:

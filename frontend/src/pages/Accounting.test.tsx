@@ -41,8 +41,7 @@ const TRIAL_BALANCE = {
 };
 
 function setup(permissions: string[], expenses: unknown[] = []) {
-  localStorage.setItem("school_erp_access", "access");
-  localStorage.setItem("school_erp_refresh", "refresh");
+  localStorage.setItem("school_erp_session", "1");
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "/api/v1/auth/me") return meResponse(permissions);

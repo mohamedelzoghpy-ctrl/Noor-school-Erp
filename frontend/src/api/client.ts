@@ -1,5 +1,8 @@
-const ACCESS_KEY = "school_erp_access";
-const REFRESH_KEY = "school_erp_refresh";
+const SESSION_HINT_KEY = "school_erp_session";
+const LEGACY_TOKEN_KEYS = ["school_erp_access", "school_erp_refresh"];
+const CSRF_COOKIE = "school_erp_csrf";
+const CSRF_HEADER = "X-CSRF-Token";
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export const AUTH_EXPIRED_EVENT = "school-erp:auth-expired";
 
@@ -13,32 +16,61 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Session tokens live in HttpOnly cookies set by the API, so scripts cannot read
+ * them. Only a non-secret hint stays in localStorage so a first visit does not
+ * call /auth/me before the user logs in.
+ */
 export const tokenStore = {
-  get access(): string | null {
-    return localStorage.getItem(ACCESS_KEY);
+  get hasSession(): boolean {
+    try {
+      return localStorage.getItem(SESSION_HINT_KEY) === "1";
+    } catch {
+      return false;
+    }
   },
-  get refresh(): string | null {
-    return localStorage.getItem(REFRESH_KEY);
-  },
-  set(access: string, refresh: string): void {
-    localStorage.setItem(ACCESS_KEY, access);
-    localStorage.setItem(REFRESH_KEY, refresh);
+  set(): void {
+    try {
+      localStorage.setItem(SESSION_HINT_KEY, "1");
+    } catch {
+      // Storage may be blocked; the cookie session still works.
+    }
   },
   clear(): void {
-    localStorage.removeItem(ACCESS_KEY);
-    localStorage.removeItem(REFRESH_KEY);
+    try {
+      localStorage.removeItem(SESSION_HINT_KEY);
+      // Remove tokens left in localStorage by older versions.
+      for (const key of LEGACY_TOKEN_KEYS) localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
   },
 };
 
+function readCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = new RegExp(`(?:^|;\\s*)${CSRF_COOKIE}=([^;]*)`).exec(document.cookie);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+/** Cookie-authenticated writes must repeat the CSRF cookie in a header. */
+function addCsrfHeader(method: string, headers: Headers): void {
+  if (!UNSAFE_METHODS.has(method.toUpperCase())) return;
+  const token = readCsrfToken();
+  if (token) headers.set(CSRF_HEADER, token);
+}
+
 async function doRefresh(): Promise<boolean> {
-  const refresh = tokenStore.refresh;
-  if (!refresh) return false;
+  const headers = new Headers({ "Content-Type": "application/json" });
+  addCsrfHeader("POST", headers);
   let response: Response;
   try {
+    // The API reads the refresh token from its HttpOnly cookie and rotates it.
     response = await fetch("/api/v1/auth/refresh", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: refresh }),
+      headers,
+      body: "{}",
+      credentials: "same-origin",
     });
   } catch {
     return false;
@@ -48,13 +80,7 @@ async function doRefresh(): Promise<boolean> {
     window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
     return false;
   }
-  try {
-    const data = (await response.json()) as { access_token: string; refresh_token: string };
-    tokenStore.set(data.access_token, data.refresh_token);
-    return true;
-  } catch {
-    return false;
-  }
+  return true;
 }
 
 let refreshInFlight: Promise<boolean> | null = null;
@@ -102,14 +128,15 @@ async function authFetch(path: string, options: RequestInit, retry: boolean): Pr
   if (options.body && !isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const access = tokenStore.access;
-  if (access) {
-    headers.set("Authorization", `Bearer ${access}`);
-  }
+  addCsrfHeader(options.method ?? "GET", headers);
 
-  const response = await fetch(`/api/v1${path}`, { ...options, headers });
+  const response = await fetch(`/api/v1${path}`, {
+    ...options,
+    headers,
+    credentials: "same-origin",
+  });
 
-  if (response.status === 401 && retry && tokenStore.refresh) {
+  if (response.status === 401 && retry) {
     const refreshed = await refreshTokens();
     if (refreshed) {
       return authFetch(path, options, false);
@@ -178,7 +205,7 @@ export function filenameFromDisposition(header: string): string | null {
 }
 
 /**
- * Download a file with the Authorization header (and single-flight token refresh),
+ * Download a file with the session cookie (and single-flight token refresh),
  * then trigger a browser save using the server's filename when present.
  */
 export async function apiDownload(path: string, fallbackName: string): Promise<string> {
