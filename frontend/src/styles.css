@@ -425,6 +425,49 @@ h4 {
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.15);
 }
 
+.search-picker {
+  position: relative;
+}
+
+.search-picker-control {
+  position: relative;
+}
+
+.search-picker-list {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 260px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14);
+  text-align: start;
+}
+
+.search-picker-option {
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.search-picker-option:hover,
+.search-picker-option[aria-selected="true"] {
+  background: var(--primary-light);
+}
+
+.search-picker-empty {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
 .checkbox-field {
   flex-direction: row;
   align-items: center;

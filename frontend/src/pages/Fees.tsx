@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { apiDownload, apiFetch, apiFetchPage } from "../api/client";
 import Pagination from "../components/Pagination";
+import SearchPicker from "../components/SearchPicker";
+import { studentLabel, type StudentOption } from "../api/pickerOptions";
 import type { FeeItem, FeePlan, Invoice, InvoiceSummary, JournalEntry } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 
 type Year = { id: number; name: string; is_active: boolean };
 type Term = { id: number; academic_year_id: number; name: string; seq: number };
-type Student = { id: number; student_no: string; full_name: string };
 
 const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
@@ -27,7 +28,6 @@ export default function Fees() {
 
   const [years, setYears] = useState<Year[]>([]);
   const [terms, setTerms] = useState<Term[]>([]);
-  const [students, setStudents] = useState<Student[]>([]);
   const [yearId, setYearId] = useState("");
   const [termId, setTermId] = useState("");
 
@@ -78,11 +78,6 @@ export default function Fees() {
     const data = await apiFetch<Term[]>(`/academic-years/${year}/terms`);
     setTerms(data);
     if (data.length > 0) setTermId(String(data[0].id));
-  }, []);
-
-  const loadStudents = useCallback(async () => {
-    const data = await apiFetch<{ items: Student[] }>("/students?page_size=100");
-    setStudents(data.items);
   }, []);
 
   const loadFeeItems = useCallback(async (year: string) => {
@@ -136,10 +131,10 @@ export default function Fees() {
   useEffect(() => {
     if (!yearId) return;
     setInvoicePage(1);
-    void Promise.all([loadFeeItems(yearId), loadPlans(yearId), loadStudents()]).catch(
-      (err: unknown) => setError(err instanceof Error ? err.message : "تعذر تحميل البيانات"),
+    void Promise.all([loadFeeItems(yearId), loadPlans(yearId)]).catch((err: unknown) =>
+      setError(err instanceof Error ? err.message : "تعذر تحميل البيانات"),
     );
-  }, [yearId, loadFeeItems, loadPlans, loadStudents]);
+  }, [yearId, loadFeeItems, loadPlans]);
 
   useEffect(() => {
     if (!yearId) return;
@@ -202,12 +197,11 @@ export default function Fees() {
       if (!yearId || !termId) throw new Error("اختر السنة والفصل أولًا");
       if (!invStudentId) throw new Error("اختر الطالب");
       if (invoiceLines.length === 0) throw new Error("أضف سطرًا واحدًا على الأقل");
-      // نحتاج معرّف التسجيل: نجلبه من قائمة الطلاب غير المتاحة، لذلك نستخدم أول تسجيل مطابق.
-      // الواجهة تطلب اختيار الطالب فقط؛ نجلب التسجيل عبر تفاصيل الطالب.
-      const student = students.find((row) => String(row.id) === invStudentId);
-      if (!student) throw new Error("الطالب غير موجود");
+      // نجلب التسجيل الخاص بهذه السنة من تفاصيل الطالب المختار.
+      const studentId = Number(invStudentId);
+      if (!studentId) throw new Error("الطالب غير موجود");
       const detail = await apiFetch<{ enrollments: { id: number; academic_year_id: number }[] }>(
-        `/students/${student.id}`,
+        `/students/${studentId}`,
       );
       const enrollment = detail.enrollments.find((row) => String(row.academic_year_id) === yearId);
       if (!enrollment) throw new Error("الطالب غير مسجّل في هذه السنة");
@@ -215,7 +209,7 @@ export default function Fees() {
       await apiFetch("/invoices", {
         method: "POST",
         body: JSON.stringify({
-          student_id: student.id,
+          student_id: studentId,
           enrollment_id: enrollment.id,
           academic_year_id: Number(yearId),
           term_id: Number(termId),
@@ -474,21 +468,14 @@ export default function Fees() {
         {canManageFees ? (
           <form onSubmit={(event) => void createInvoice(event)}>
             <div className="form-grid">
-              <label className="field">
-                <span>الطالب</span>
-                <select
-                  value={invStudentId}
-                  onChange={(event) => setInvStudentId(event.target.value)}
-                  required
-                >
-                  <option value="">اختر الطالب</option>
-                  {students.map((student) => (
-                    <option key={student.id} value={student.id}>
-                      {student.student_no} — {student.full_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <SearchPicker<StudentOption>
+                label="الطالب"
+                value={invStudentId}
+                onChange={setInvStudentId}
+                endpoint="/students"
+                toLabel={studentLabel}
+                placeholder="ابحث بالاسم أو رقم الطالب"
+              />
               <label className="field">
                 <span>تاريخ الاستحقاق</span>
                 <input

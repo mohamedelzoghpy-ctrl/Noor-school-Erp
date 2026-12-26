@@ -63,5 +63,6 @@ class MovementOut(BaseModel):
     reason: Optional[str] = None
     reference: Optional[str] = None
     student_id: Optional[int] = None
+    student_no: Optional[str] = None
     stock_qty: int
     created_at: Optional[datetime] = None

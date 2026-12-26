@@ -61,6 +61,7 @@ export type Movement = {
   reason: string | null;
   reference: string | null;
   student_id: number | null;
+  student_no?: string | null;
   stock_qty: number;
   created_at: string | null;
 };

@@ -2,14 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { apiFetch, apiFetchPage } from "../api/client";
 import Pagination from "../components/Pagination";
+import SearchPicker from "../components/SearchPicker";
+import { studentLabel, type StudentOption } from "../api/pickerOptions";
 import { useAuth } from "../auth/AuthContext";
 import type { Bus, Route, RouteStop, TransportAssignment } from "../api/transportInventoryTypes";
-
-type Student = {
-  id: number;
-  student_no: string;
-  full_name: string;
-};
 
 type AcademicYear = { id: number; name: string; is_active: boolean };
 
@@ -26,7 +22,6 @@ export default function Transport() {
   const [assignments, setAssignments] = useState<TransportAssignment[]>([]);
   const [assignmentPage, setAssignmentPage] = useState(1);
   const [assignmentTotal, setAssignmentTotal] = useState(0);
-  const [students, setStudents] = useState<Student[]>([]);
   const [years, setYears] = useState<AcademicYear[]>([]);
 
   const [busName, setBusName] = useState("");
@@ -68,11 +63,6 @@ export default function Transport() {
     setAssignmentPage(result.page);
   }, []);
 
-  const loadStudents = useCallback(async () => {
-    const data = await apiFetch<{ items: Student[] }>("/students?page_size=100");
-    setStudents(data.items);
-  }, []);
-
   const loadYears = useCallback(async () => {
     setYears(await apiFetch<AcademicYear[]>("/academic-years"));
   }, []);
@@ -81,7 +71,7 @@ export default function Transport() {
     let active = true;
     (async () => {
       try {
-        await Promise.all([loadBuses(), loadRoutes(), loadStudents(), loadYears()]);
+        await Promise.all([loadBuses(), loadRoutes(), loadYears()]);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "تعذر تحميل النقل");
       }
@@ -89,7 +79,7 @@ export default function Transport() {
     return () => {
       active = false;
     };
-  }, [loadBuses, loadRoutes, loadStudents, loadYears]);
+  }, [loadBuses, loadRoutes, loadYears]);
 
   useEffect(() => {
     void loadAssignments(assignmentPage).catch((err: unknown) =>
@@ -458,21 +448,14 @@ export default function Transport() {
         <h3>تسجيل طالب في النقل</h3>
         {canManageTransport ? (
           <form className="form-grid" onSubmit={(event) => void createAssignment(event)}>
-            <label className="field">
-              <span>الطالب</span>
-              <select
-                value={assignStudentId}
-                onChange={(event) => setAssignStudentId(event.target.value)}
-                required
-              >
-                <option value="">اختر الطالب</option>
-                {students.map((student) => (
-                  <option key={student.id} value={student.id}>
-                    {student.student_no} — {student.full_name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SearchPicker<StudentOption>
+              label="الطالب"
+              value={assignStudentId}
+              onChange={setAssignStudentId}
+              endpoint="/students"
+              toLabel={studentLabel}
+              placeholder="ابحث بالاسم أو رقم الطالب"
+            />
             <label className="field">
               <span>السنة الدراسية</span>
               <select

@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { apiFetch, apiFetchPage } from "../api/client";
 import Pagination from "../components/Pagination";
+import SearchPicker from "../components/SearchPicker";
+import { studentLabel, type StudentOption } from "../api/pickerOptions";
 import { useAuth } from "../auth/AuthContext";
 import AttachmentsPanel from "../components/AttachmentsPanel";
 import type { InventoryItem, Movement } from "../api/transportInventoryTypes";
-
-type Student = { id: number; student_no: string; full_name: string };
 
 const CATEGORY_LABELS: Record<string, string> = {
   book: "كتاب",
@@ -31,7 +31,6 @@ export default function Inventory() {
   const [movements, setMovements] = useState<Movement[]>([]);
   const [movementPage, setMovementPage] = useState(1);
   const [movementTotal, setMovementTotal] = useState(0);
-  const [students, setStudents] = useState<Student[]>([]);
   const [filterItem, setFilterItem] = useState("");
 
   const [itemName, setItemName] = useState("");
@@ -69,16 +68,11 @@ export default function Inventory() {
     setMovementPage(result.page);
   }, []);
 
-  const loadStudents = useCallback(async () => {
-    const data = await apiFetch<{ items: Student[] }>("/students?page_size=100");
-    setStudents(data.items);
-  }, []);
-
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        await Promise.all([loadItems(), loadStudents()]);
+        await loadItems();
         if (!active) return;
         if (items.length > 0) setMovementItemId(String(items[0].id));
       } catch (err) {
@@ -89,7 +83,7 @@ export default function Inventory() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadItems, loadStudents]);
+  }, [loadItems]);
 
   useEffect(() => {
     void loadMovements(movementPage, filterItem || undefined).catch((err: unknown) =>
@@ -353,20 +347,15 @@ export default function Inventory() {
                 onChange={(event) => setMovementPrice(event.target.value)}
               />
             </label>
-            <label className="field">
-              <span>الطالب (للصرف النصلي)</span>
-              <select
-                value={movementStudentId}
-                onChange={(event) => setMovementStudentId(event.target.value)}
-              >
-                <option value="">بدون طالب</option>
-                {students.map((student) => (
-                  <option key={student.id} value={student.id}>
-                    {student.student_no} — {student.full_name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SearchPicker<StudentOption>
+              label="الطالب (للصرف النصلي)"
+              value={movementStudentId}
+              onChange={setMovementStudentId}
+              endpoint="/students"
+              toLabel={studentLabel}
+              placeholder="ابحث بالاسم أو رقم الطالب"
+              clearLabel="بدون طالب"
+            />
             <label className="field">
               <span>السبب / المرجع</span>
               <input
@@ -431,8 +420,7 @@ export default function Inventory() {
                     <td>{movement.stock_qty}</td>
                     <td>
                       {movement.student_id
-                        ? (students.find((student) => student.id === movement.student_id)
-                            ?.student_no ?? movement.student_id)
+                        ? (movement.student_no ?? `#${movement.student_id}`)
                         : "—"}
                     </td>
                     <td>{movement.reason ?? movement.reference ?? "—"}</td>

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { apiFetch } from "../api/client";
+import SearchPicker from "../components/SearchPicker";
+import { userLabel, type UserOption } from "../api/pickerOptions";
 import { useAuth } from "../auth/AuthContext";
 
 type NotificationItem = {
@@ -16,9 +18,6 @@ type NotificationItem = {
   created_at: string | null;
 };
 
-type UserOption = { id: number; username: string; full_name: string };
-type UsersPage = { items: UserOption[] };
-
 const CATEGORY_LABELS: Record<string, string> = {
   general: "عام",
   attendance: "حضور",
@@ -33,7 +32,6 @@ export default function Notifications() {
   const canSend = can("notifications.manage");
 
   const [items, setItems] = useState<NotificationItem[]>([]);
-  const [users, setUsers] = useState<UserOption[]>([]);
   const [usersMessage, setUsersMessage] = useState<string | null>(null);
   const [unread, setUnread] = useState(0);
 
@@ -55,16 +53,12 @@ export default function Notifications() {
     setUnread(count.unread);
   }, []);
 
-  const loadRecipients = useCallback(async () => {
-    try {
-      const page = await apiFetch<UsersPage>("/users?page_size=100");
-      setUsers(page.items);
-      setUsersMessage(null);
-    } catch {
-      setUsersMessage(
-        "لا يمكن تحميل المستلمين. اطلب صلاحية «عرض المستخدمين» لاستخدام اختيار المستلم.",
-      );
-    }
+  const handleRecipientsError = useCallback((failed: string | null) => {
+    setUsersMessage(
+      failed
+        ? "لا يمكن تحميل المستلمين. اطلب صلاحية «عرض المستخدمين» لاستخدام اختيار المستلم."
+        : null,
+    );
   }, []);
 
   useEffect(() => {
@@ -76,12 +70,11 @@ export default function Notifications() {
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "تعذر تحميل الإشعارات");
       }
-      void loadRecipients();
     })();
     return () => {
       active = false;
     };
-  }, [load, loadRecipients]);
+  }, [load]);
 
   const markRead = async (id: number) => {
     setBusy(true);
@@ -206,17 +199,15 @@ export default function Notifications() {
         <section className="card">
           <h3>إرسال إشعار جديد</h3>
           <form className="form-grid" onSubmit={(event) => void send(event)}>
-            <label className="field">
-              <span>المستلم</span>
-              <select value={userId} onChange={(event) => setUserId(event.target.value)} required>
-                <option value="">اختر المستلم</option>
-                {users.map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.full_name} ({user.username})
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SearchPicker<UserOption>
+              label="المستلم"
+              value={userId}
+              onChange={setUserId}
+              endpoint="/users"
+              toLabel={userLabel}
+              placeholder="ابحث بالاسم أو اسم المستخدم"
+              onError={handleRecipientsError}
+            />
             <label className="field">
               <span>الفئة</span>
               <select value={category} onChange={(event) => setCategory(event.target.value)}>

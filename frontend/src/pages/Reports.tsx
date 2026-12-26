@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { apiDownload, apiFetch } from "../api/client";
-import type { ApiPage, Student } from "../api/types";
+import SearchPicker from "../components/SearchPicker";
+import { studentLabel, type StudentOption } from "../api/pickerOptions";
 import { useAuth } from "../auth/AuthContext";
 
 type Dashboard = {
@@ -110,7 +111,6 @@ export default function Reports() {
   const [feesReport, setFeesReport] = useState<FeeReport | null>(null);
   const [attendanceRows, setAttendanceRows] = useState<AttendanceRow[]>([]);
   const [resultReport, setResultReport] = useState<ResultReport | null>(null);
-  const [cardStudents, setCardStudents] = useState<Student[]>([]);
   const [cardStudentId, setCardStudentId] = useState("");
 
   const [error, setError] = useState<string | null>(null);
@@ -188,22 +188,6 @@ export default function Reports() {
         setError(err instanceof Error ? err.message : "تعذر تحميل نتائج الفصل"),
       );
   }, [termId]);
-
-  useEffect(() => {
-    let active = true;
-    apiFetch<ApiPage<Student>>("/students?page_size=100")
-      .then((page) => {
-        if (!active) return;
-        setCardStudents(page.items);
-        setCardStudentId((current) => current || (page.items[0] ? String(page.items[0].id) : ""));
-      })
-      .catch(() => {
-        // قد لا يملك المستخدم صلاحية عرض الطلاب؛ تبقى بطاقة التقرير معطلة.
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   if (!canViewReports) {
     return (
@@ -407,20 +391,16 @@ export default function Reports() {
                 >
                   PDF نتائج
                 </button>
-                <label className="field" style={{ margin: 0 }}>
-                  <span>طالب بطاقة التقرير</span>
-                  <select
+                <div style={{ margin: 0, minWidth: 220 }}>
+                  <SearchPicker<StudentOption>
+                    label="طالب بطاقة التقرير"
                     value={cardStudentId}
-                    onChange={(event) => setCardStudentId(event.target.value)}
-                  >
-                    {cardStudents.length === 0 && <option value="">لا يوجد طلاب متاحون</option>}
-                    {cardStudents.map((student) => (
-                      <option key={student.id} value={student.id}>
-                        {student.full_name} ({student.student_no})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    onChange={setCardStudentId}
+                    endpoint="/students"
+                    toLabel={studentLabel}
+                    placeholder="ابحث بالاسم أو رقم الطالب"
+                  />
+                </div>
                 <button
                   className="btn"
                   type="button"

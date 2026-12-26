@@ -50,7 +50,9 @@ def _get_item(db: Session, school_id: int, item_id: int) -> InventoryItem:
     return item
 
 
-def _movement_out(movement: StockMovement, item: InventoryItem) -> MovementOut:
+def _movement_out(
+    movement: StockMovement, item: InventoryItem, student_no: Optional[str] = None
+) -> MovementOut:
     return MovementOut(
         id=movement.id,
         item_id=movement.item_id,
@@ -61,6 +63,7 @@ def _movement_out(movement: StockMovement, item: InventoryItem) -> MovementOut:
         reason=movement.reason,
         reference=movement.reference,
         student_id=movement.student_id,
+        student_no=student_no,
         stock_qty=item.stock_qty,
         created_at=movement.created_at,
     )
@@ -198,7 +201,18 @@ def list_movements(
     effective_size = page_size or limit or DEFAULT_PAGE_SIZE
     rows, total = paginate(db, query, page, effective_size, StockMovement.id.desc())
     pagination_headers(response, total, page, effective_size)
-    return [_movement_out(movement, item) for movement, item in rows]
+    student_ids = {movement.student_id for movement, _ in rows if movement.student_id}
+    student_numbers: dict[int, str] = {}
+    if student_ids:
+        student_numbers = dict(
+            db.execute(
+                select(Student.id, Student.student_no).where(Student.id.in_(student_ids))
+            ).all()
+        )
+    return [
+        _movement_out(movement, item, student_numbers.get(movement.student_id or 0))
+        for movement, item in rows
+    ]
 
 
 @router.post("/movements", response_model=MovementOut, status_code=status.HTTP_201_CREATED)
@@ -214,10 +228,12 @@ def create_movement(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"الرصيد المتاح {item.stock_qty} فقط",
         )
+    student_no: Optional[str] = None
     if payload.student_id is not None:
         student = db.get(Student, payload.student_id)
         if student is None or student.school_id != user.school_id or student.deleted_at is not None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الطالب غير موجود")
+        student_no = student.student_no
 
     if payload.movement_type == "in":
         item.stock_qty += payload.quantity
@@ -254,4 +270,4 @@ def create_movement(
     db.commit()
     db.refresh(movement)
     db.refresh(item)
-    return _movement_out(movement, item)
+    return _movement_out(movement, item, student_no)
