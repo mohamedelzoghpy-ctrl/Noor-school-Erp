@@ -21,6 +21,18 @@ class FeesTotals(BaseModel):
     collected: Decimal
     outstanding: Decimal
     overdue_invoices: int = 0
+    overdue_amount: Decimal = Decimal("0.00")
+    open_invoices: int = 0
+    collection_rate: float = 0.0
+
+
+class DashboardAlert(BaseModel):
+    kind: str
+    severity: str
+    message: str
+    link: Optional[str] = None
+    count: int = 0
+    amount: Optional[Decimal] = None
 
 
 class DashboardOut(BaseModel):
@@ -31,6 +43,7 @@ class DashboardOut(BaseModel):
     active_year: Optional[str] = None
     attendance_today: AttendanceToday
     fees: FeesTotals
+    alerts: List[DashboardAlert] = []
 
 
 class AttendanceReportRow(BaseModel):

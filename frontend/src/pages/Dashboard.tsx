@@ -5,6 +5,15 @@ import { apiFetch } from "../api/client";
 import type { AcademicYear, ApiPage, Section, Student, Subject } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 
+type DashboardAlert = {
+  kind: string;
+  severity: "danger" | "warning" | "info" | string;
+  message: string;
+  link: string | null;
+  count: number;
+  amount: number | string | null;
+};
+
 type ReportsDashboard = {
   students_total: number;
   students_active: number;
@@ -12,6 +21,7 @@ type ReportsDashboard = {
   sections_total: number;
   active_year: string | null;
   attendance_today: {
+    date: string;
     present: number;
     absent: number;
     late: number;
@@ -19,11 +29,15 @@ type ReportsDashboard = {
     total: number;
   };
   fees: {
-    invoiced: number;
-    collected: number;
-    outstanding: number;
+    invoiced: number | string;
+    collected: number | string;
+    outstanding: number | string;
     overdue_invoices: number;
+    overdue_amount?: number | string;
+    open_invoices?: number;
+    collection_rate?: number;
   };
+  alerts?: DashboardAlert[];
 };
 
 type LegacySummary = {
@@ -34,30 +48,28 @@ type LegacySummary = {
   activeYear: string | null;
 };
 
-const QUICK_LINKS: { to: string; label: string; icon: string; permission?: string }[] = [
-  { to: "/students", label: "الطلاب", icon: "🎓", permission: "students.view" },
-  { to: "/academic", label: "الأكاديمي", icon: "📚", permission: "academic.view" },
-  { to: "/timetable", label: "الجدول", icon: "🗓️", permission: "timetable.view" },
-  { to: "/attendance", label: "الحضور", icon: "✅", permission: "attendance.view" },
-  { to: "/grades", label: "الدرجات", icon: "📝", permission: "grades.view" },
-  { to: "/fees", label: "الرسوم", icon: "💰", permission: "fees.view" },
-  { to: "/accounting", label: "المحاسبة والمصروفات", icon: "🧾", permission: "accounting.view" },
-  { to: "/hr", label: "الموظفون والرواتب", icon: "👥", permission: "staff.view" },
-  { to: "/transport", label: "النقل", icon: "🚌", permission: "transport.view" },
-  { to: "/inventory", label: "المخزون", icon: "📦", permission: "inventory.view" },
-  { to: "/reports", label: "التقارير", icon: "📊", permission: "reports.view" },
-  { to: "/notifications", label: "الإشعارات", icon: "🔔", permission: "notifications.manage" },
-  { to: "/portal", label: "بوابة الطالب", icon: "👨‍👩‍👧", permission: "portal.access" },
-];
+const SEVERITY_LABELS: Record<string, string> = {
+  danger: "عاجل",
+  warning: "تنبيه",
+  info: "معلومة",
+};
 
 const money = (value: number | string | null | undefined) => `${Number(value ?? 0).toFixed(2)}`;
 
+const percent = (part: number, whole: number) => {
+  if (!whole || whole <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((part / whole) * 100)));
+};
+
 export default function Dashboard() {
-  const { can } = useAuth();
+  const { can, me } = useAuth();
   const canViewReports = can("reports.view");
+  const canViewFees = can("fees.view");
+  const canViewAttendance = can("attendance.view");
   const [reports, setReports] = useState<ReportsDashboard | null>(null);
   const [legacy, setLegacy] = useState<LegacySummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -86,6 +98,8 @@ export default function Dashboard() {
         });
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "تعذر تحميل البيانات");
+      } finally {
+        if (active) setLoading(false);
       }
     };
     void load();
@@ -98,133 +112,227 @@ export default function Dashboard() {
     return <div className="error-box">{error}</div>;
   }
 
-  if (!reports && !legacy) {
+  if (loading || (!reports && !legacy)) {
     return <div className="muted">جارٍ التحميل...</div>;
   }
 
   const activeYear = reports?.active_year ?? legacy?.activeYear ?? null;
-  const links = QUICK_LINKS.filter((item) => !item.permission || can(item.permission));
+  const attendance = reports?.attendance_today;
+  const fees = reports?.fees;
+  const alerts = reports?.alerts ?? [];
+  const attendanceRate = attendance ? percent(attendance.present, attendance.total) : 0;
+  const collectionRate =
+    fees?.collection_rate ?? percent(Number(fees?.collected ?? 0), Number(fees?.invoiced ?? 0));
+  const attendanceLink = canViewAttendance ? "/attendance" : "/reports";
+  const feesLink = canViewFees ? "/fees" : "/reports";
 
   return (
-    <div>
+    <div className="stack">
       <div className="page-head">
         <div>
           <h2>لوحة التحكم</h2>
-          <p className="muted">نظرة سريعة على المدرسة والاختصارات المتاحة لك</p>
-        </div>
-      </div>
-      <div className="welcome-banner">
-        <span className="wb-icon">🎓</span>
-        <div>
-          <h2>مرحباً بك في نظام المدرسة</h2>
-          <p>
-            {activeYear
-              ? `السنة الدراسية النشطة: ${activeYear}`
-              : "لا توجد سنة دراسية نشطة بعد — ابدأ بإعداد الأكاديميات"}
+          <p className="muted">
+            {me?.school.name ?? "المدرسة"}
+            {activeYear ? ` — السنة الدراسية ${activeYear}` : " — لا توجد سنة دراسية نشطة"}
+            {attendance?.date ? ` — ${attendance.date}` : ""}
           </p>
         </div>
+        {reports && (
+          <Link className="btn" to="/reports">
+            التقارير التفصيلية
+          </Link>
+        )}
       </div>
 
       {reports && (
         <>
-          <section className="stat-grid">
+          <section className="stat-grid" aria-label="أرقام عامة">
             <Link to="/students" className="stat-card">
-              <span className="stat-icon">🎓</span>
-              <span className="stat-value">{reports.students_total}</span>
-              <span className="stat-label">الطلاب (النشطون: {reports.students_active})</span>
+              <span className="stat-value">{reports.students_active}</span>
+              <span className="stat-label">طالب نشط من أصل {reports.students_total}</span>
             </Link>
-            <div className="stat-card">
-              <span className="stat-icon">🧑‍🏫</span>
+            <Link to="/hr" className="stat-card">
               <span className="stat-value">{reports.staff_total}</span>
               <span className="stat-label">الموظفون النشطون</span>
-            </div>
+            </Link>
             <Link to="/academic" className="stat-card">
-              <span className="stat-icon">🏫</span>
               <span className="stat-value">{reports.sections_total}</span>
               <span className="stat-label">الأقسام</span>
             </Link>
-            <Link to="/attendance" className="stat-card">
-              <span className="stat-icon">✅</span>
-              <span className="stat-value">
-                {reports.attendance_today.present} / {reports.attendance_today.total}
-              </span>
-              <span className="stat-label">
-                حضور اليوم (غائب: {reports.attendance_today.absent} · متأخر:{" "}
-                {reports.attendance_today.late})
-              </span>
-            </Link>
           </section>
-          <section className="stat-grid" style={{ marginTop: 14 }}>
-            <div className="stat-card">
-              <span className="stat-icon">💰</span>
-              <span className="stat-value">{money(reports.fees.outstanding)}</span>
-              <span className="stat-label">الرصيد المستحق للرسوم</span>
-            </div>
-            <div className="stat-card">
-              <span className="stat-icon">💳</span>
-              <span className="stat-value">{money(reports.fees.collected)}</span>
-              <span className="stat-label">المحصّل من الرسوم</span>
-            </div>
-            <div className="stat-card">
-              <span className="stat-icon">⏰</span>
-              <span className="stat-value">{reports.fees.overdue_invoices}</span>
-              <span className="stat-label">فواتير متأخرة السداد</span>
-            </div>
-            <Link to="/reports" className="stat-card">
-              <span className="stat-icon">📊</span>
-              <span className="stat-value">{money(reports.fees.invoiced)}</span>
-              <span className="stat-label">إجمالي الرسوم المُصدَرة</span>
-            </Link>
+
+          <div className="dashboard-columns">
+            {fees && (
+              <section className="card">
+                <div className="card-head">
+                  <h3>التحصيل</h3>
+                  <Link to={feesLink} className="muted">
+                    إدارة الرسوم
+                  </Link>
+                </div>
+                <div className="metric-row">
+                  <div>
+                    <span className="metric-value">{money(fees.collected)}</span>
+                    <span className="metric-label">المحصّل من أصل {money(fees.invoiced)}</span>
+                  </div>
+                  <div className="metric-side">
+                    <span className="metric-value-sm">{collectionRate}%</span>
+                    <span className="metric-label">نسبة التحصيل</span>
+                  </div>
+                </div>
+                <div
+                  className="progress"
+                  role="progressbar"
+                  aria-label="نسبة التحصيل"
+                  aria-valuenow={collectionRate}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <span style={{ width: `${collectionRate}%` }} />
+                </div>
+                <dl className="kv-list">
+                  <div>
+                    <dt>المتبقي على الطلاب</dt>
+                    <dd>{money(fees.outstanding)}</dd>
+                  </div>
+                  <div>
+                    <dt>فواتير متأخرة السداد</dt>
+                    <dd className={fees.overdue_invoices > 0 ? "text-danger" : undefined}>
+                      {fees.overdue_invoices} فاتورة
+                      {fees.overdue_amount !== undefined
+                        ? ` (${money(fees.overdue_amount)} متأخر)`
+                        : ""}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            )}
+
+            {attendance && (
+              <section className="card">
+                <div className="card-head">
+                  <h3>الحضور اليوم</h3>
+                  <Link to={attendanceLink} className="muted">
+                    سجل الحضور
+                  </Link>
+                </div>
+                <div className="metric-row">
+                  <div>
+                    <span className="metric-value">
+                      {attendance.present} / {attendance.total}
+                    </span>
+                    <span className="metric-label">حاضر اليوم</span>
+                  </div>
+                  <div className="metric-side">
+                    <span className="metric-value-sm">{attendanceRate}%</span>
+                    <span className="metric-label">نسبة الحضور</span>
+                  </div>
+                </div>
+                <div
+                  className={`progress ${attendance.total === 0 ? "muted" : attendanceRate < 75 ? "warn" : ""}`}
+                  role="progressbar"
+                  aria-label="نسبة الحضور"
+                  aria-valuenow={attendanceRate}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <span style={{ width: `${attendanceRate}%` }} />
+                </div>
+                {attendance.total === 0 ? (
+                  <p className="muted" style={{ margin: "10px 0 0" }}>
+                    لم يُسجَّل حضور اليوم بعد.
+                  </p>
+                ) : (
+                  <dl className="kv-list four">
+                    <div>
+                      <dt>حاضر</dt>
+                      <dd>{attendance.present}</dd>
+                    </div>
+                    <div>
+                      <dt>غائب</dt>
+                      <dd className={attendance.absent > 0 ? "text-danger" : undefined}>
+                        {attendance.absent}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>متأخر</dt>
+                      <dd>{attendance.late}</dd>
+                    </div>
+                    <div>
+                      <dt>بإذن</dt>
+                      <dd>{attendance.excused}</dd>
+                    </div>
+                  </dl>
+                )}
+              </section>
+            )}
+          </div>
+
+          <section className="card" aria-label="تنبيهات تحتاج متابعة">
+            <h3>تنبيهات تحتاج متابعة</h3>
+            {alerts.length === 0 ? (
+              <p className="muted" style={{ margin: 0 }}>
+                لا توجد تنبيهات عاجلة اليوم.
+              </p>
+            ) : (
+              <ul className="alert-list">
+                {alerts.map((alert) => (
+                  <li
+                    key={`${alert.kind}-${alert.message}`}
+                    className={`alert-item ${alert.severity}`}
+                  >
+                    <span className="alert-dot" aria-hidden="true" />
+                    <span className="alert-severity">
+                      {SEVERITY_LABELS[alert.severity] ?? "تنبيه"}
+                    </span>
+                    <span className="alert-message">{alert.message}</span>
+                    {alert.link && (
+                      <Link to={alert.link} className="alert-link">
+                        متابعة
+                      </Link>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </>
       )}
 
       {legacy && (
-        <section className="stat-grid">
-          {legacy.students !== null && (
-            <Link to="/students" className="stat-card">
-              <span className="stat-icon">🎓</span>
-              <span className="stat-value">{legacy.students}</span>
-              <span className="stat-label">الطلاب</span>
-            </Link>
-          )}
-          {legacy.sections !== null && (
-            <Link to="/academic" className="stat-card">
-              <span className="stat-icon">🏫</span>
-              <span className="stat-value">{legacy.sections}</span>
-              <span className="stat-label">الأقسام</span>
-            </Link>
-          )}
-          {legacy.subjects !== null && (
-            <Link to="/academic" className="stat-card">
-              <span className="stat-icon">📚</span>
-              <span className="stat-value">{legacy.subjects}</span>
-              <span className="stat-label">المواد</span>
-            </Link>
-          )}
-          {legacy.years !== null && (
-            <Link to="/academic" className="stat-card">
-              <span className="stat-icon">📅</span>
-              <span className="stat-value">{legacy.years}</span>
-              <span className="stat-label">السنوات الدراسية</span>
-            </Link>
-          )}
-        </section>
-      )}
-
-      {links.length > 0 && (
-        <section className="card">
-          <h3>روابط سريعة</h3>
-          <ul className="hint-list">
-            {links.map((item) => (
-              <li key={item.to}>
-                <Link to={item.to}>
-                  {item.icon} {item.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <>
+          <section className="stat-grid" aria-label="نظرة عامة">
+            {legacy.students !== null && (
+              <Link to="/students" className="stat-card">
+                <span className="stat-value">{legacy.students}</span>
+                <span className="stat-label">الطلاب</span>
+              </Link>
+            )}
+            {legacy.sections !== null && (
+              <Link to="/academic" className="stat-card">
+                <span className="stat-value">{legacy.sections}</span>
+                <span className="stat-label">الأقسام</span>
+              </Link>
+            )}
+            {legacy.subjects !== null && (
+              <Link to="/academic" className="stat-card">
+                <span className="stat-value">{legacy.subjects}</span>
+                <span className="stat-label">المواد</span>
+              </Link>
+            )}
+            {legacy.years !== null && (
+              <Link to="/academic" className="stat-card">
+                <span className="stat-value">{legacy.years}</span>
+                <span className="stat-label">السنوات الدراسية</span>
+              </Link>
+            )}
+          </section>
+          <section className="card">
+            <p className="muted" style={{ margin: 0 }}>
+              ملخص التحصيل والحضور والتنبيهات متاح لمن يملك صلاحية «عرض التقارير واللوحة».
+            </p>
+          </section>
+        </>
       )}
     </div>
   );

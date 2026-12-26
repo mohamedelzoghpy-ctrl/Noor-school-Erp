@@ -33,6 +33,7 @@ from app.models import (
 from app.schemas.reports import (
     AttendanceReportRow,
     AttendanceToday,
+    DashboardAlert,
     DashboardOut,
     FeeReportOut,
     FeeReportRow,
@@ -200,25 +201,30 @@ def _fees_totals(db: Session, school_id: int, year_id: Optional[int] = None) -> 
         .group_by(Installment.invoice_id)
         .subquery()
     )
-    overdue = db.scalar(
-        select(func.count())
+    remaining_expr = func.coalesce(totals_sub.c.total, 0) - func.coalesce(paid_sub.c.paid, 0)
+    open_base = (
+        select(func.count(), func.coalesce(func.sum(remaining_expr), 0))
         .select_from(Invoice)
         .join(totals_sub, totals_sub.c.invoice_id == Invoice.id)
         .outerjoin(paid_sub, paid_sub.c.invoice_id == Invoice.id)
-        .where(
-            *invoice_filters,
-            Invoice.due_date < today,
-            func.coalesce(totals_sub.c.total, 0) > func.coalesce(paid_sub.c.paid, 0),
-        )
-    ) or 0
+        .where(*invoice_filters, remaining_expr > 0)
+    )
+    open_invoices, _ = db.execute(open_base).one()
+    overdue, overdue_amount = db.execute(open_base.where(Invoice.due_date < today)).one()
 
     invoiced_dec = _money(invoiced)
     collected_dec = _money(collected)
+    collection_rate = (
+        round(float(collected_dec / invoiced_dec * 100), 1) if invoiced_dec > 0 else 0.0
+    )
     return FeesTotals(
         invoiced=invoiced_dec,
         collected=collected_dec,
         outstanding=_money(invoiced_dec - collected_dec),
         overdue_invoices=int(overdue),
+        overdue_amount=_money(overdue_amount),
+        open_invoices=int(open_invoices),
+        collection_rate=collection_rate,
     )
 
 
@@ -272,6 +278,63 @@ def dashboard(user: User = Depends(view), db: Session = Depends(get_db)) -> Dash
         total=sum(int(value) for value in counts.values()),
     )
 
+    fees = _fees_totals(db, user.school_id)
+    alerts: List[DashboardAlert] = []
+    if fees.overdue_invoices > 0:
+        alerts.append(
+            DashboardAlert(
+                kind="fees",
+                severity="danger",
+                message=(
+                    f"{fees.overdue_invoices} فاتورة متأخرة السداد بإجمالي {fees.overdue_amount} متأخر"
+                ),
+                link="/fees",
+                count=fees.overdue_invoices,
+                amount=fees.overdue_amount,
+            )
+        )
+    elif fees.open_invoices > 0:
+        alerts.append(
+            DashboardAlert(
+                kind="fees",
+                severity="warning",
+                message=f"{fees.open_invoices} فاتورة عليها مبالغ مستحقة بإجمالي {fees.outstanding}",
+                link="/fees",
+                count=fees.open_invoices,
+                amount=fees.outstanding,
+            )
+        )
+    if attendance_today.total == 0 and int(students_active) > 0:
+        alerts.append(
+            DashboardAlert(
+                kind="attendance",
+                severity="info",
+                message="لم يُسجَّل حضور اليوم بعد",
+                link="/attendance",
+            )
+        )
+    else:
+        if attendance_today.absent > 0:
+            alerts.append(
+                DashboardAlert(
+                    kind="attendance",
+                    severity="warning",
+                    message=f"غياب اليوم: {attendance_today.absent} من {attendance_today.total} طالبًا",
+                    link="/attendance",
+                    count=attendance_today.absent,
+                )
+            )
+        if attendance_today.late > 0:
+            alerts.append(
+                DashboardAlert(
+                    kind="attendance",
+                    severity="info",
+                    message=f"تأخر اليوم: {attendance_today.late} طالبًا",
+                    link="/attendance",
+                    count=attendance_today.late,
+                )
+            )
+
     return DashboardOut(
         students_total=int(students_total),
         students_active=int(students_active),
@@ -279,7 +342,8 @@ def dashboard(user: User = Depends(view), db: Session = Depends(get_db)) -> Dash
         sections_total=int(sections_total),
         active_year=active_year,
         attendance_today=attendance_today,
-        fees=_fees_totals(db, user.school_id),
+        fees=fees,
+        alerts=alerts,
     )
 
 
