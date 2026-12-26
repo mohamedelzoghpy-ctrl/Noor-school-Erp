@@ -77,4 +77,48 @@ describe("SearchPicker", () => {
     fireEvent.click(clearOption);
     expect(onChange).toHaveBeenCalledWith("");
   });
+
+  it("selects with the keyboard without submitting the form", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          items: [
+            { id: 1, student_no: "S1", full_name: "سارة" },
+            { id: 2, student_no: "S2", full_name: "سالم" },
+          ],
+          total: 2,
+          page: 1,
+          page_size: 20,
+        }),
+      ),
+    );
+    const onChange = vi.fn();
+    const onSubmit = vi.fn();
+
+    render(
+      <form onSubmit={onSubmit}>
+        <SearchPicker<StudentOption>
+          label="الطالب"
+          value=""
+          onChange={onChange}
+          endpoint="/students"
+          toLabel={studentLabel}
+        />
+      </form>,
+    );
+
+    const input = screen.getByRole("combobox", { name: "الطالب" });
+    fireEvent.focus(input);
+    await screen.findByRole("option", { name: "S1 — سارة" });
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(onChange).toHaveBeenCalledWith("1");
+    expect(input).toHaveValue("S1 — سارة");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 });

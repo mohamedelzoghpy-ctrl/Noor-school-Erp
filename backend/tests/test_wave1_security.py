@@ -11,7 +11,7 @@ from starlette.requests import Request
 from app.core import rate_limit as rl
 from app.core.config import Settings, get_settings, validate_runtime_settings
 from app.core.rate_limit import _client_ip, reset_rate_limit_state
-from app.services.payments import verify_webhook_secret
+from app.services.payments import online_payment_enabled, verify_webhook_secret
 from tests.helpers import bearer, bootstrap, create_user, login, login_activated
 
 
@@ -535,6 +535,20 @@ def test_webhook_secret_required_in_production(monkeypatch) -> None:
     monkeypatch.setattr(settings, "payment_webhook_secret", "topsecret")
     assert verify_webhook_secret("wrong") is False
     assert verify_webhook_secret("topsecret") is True
+
+
+def test_online_payment_disabled_outside_development_mock(monkeypatch) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "payment_provider", "mock")
+    monkeypatch.setattr(settings, "environment", "development")
+    assert online_payment_enabled() is True
+
+    monkeypatch.setattr(settings, "environment", "production")
+    assert online_payment_enabled() is False
+
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "payment_provider", "stripe")
+    assert online_payment_enabled() is False
 
 
 # ---------------------------------------------------------------- 1.8 token revocation

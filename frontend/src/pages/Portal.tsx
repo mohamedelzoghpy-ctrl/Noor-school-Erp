@@ -10,7 +10,7 @@ type Child = {
   academic_year_name: string | null;
 };
 
-type PortalMe = { children: Child[] };
+type PortalMe = { children: Child[]; online_payment_enabled: boolean };
 
 type PortalGradeRow = {
   subject_id: number;
@@ -75,6 +75,7 @@ const money = (value: number | string | null | undefined) => `${Number(value ?? 
 
 export default function Portal() {
   const [children, setChildren] = useState<Child[]>([]);
+  const [onlinePayment, setOnlinePayment] = useState(false);
   const [selectedId, setSelectedId] = useState<number | "">("");
   const [terms, setTerms] = useState<Term[]>([]);
   const [termId, setTermId] = useState("");
@@ -92,6 +93,7 @@ export default function Portal() {
   const loadChildren = useCallback(async () => {
     const data = await apiFetch<PortalMe>("/portal/me");
     setChildren(data.children);
+    setOnlinePayment(Boolean(data.online_payment_enabled));
     if (data.children.length > 0) {
       setSelectedId((current) =>
         current === "" || !data.children.some((child) => child.student_id === current)
@@ -336,7 +338,8 @@ export default function Portal() {
                         <td>{invoice.due_date}</td>
                         <td>
                           {invoice.status !== "voided" &&
-                            invoice.total - invoice.paid_total > 0.001 && (
+                            invoice.total - invoice.paid_total > 0.001 &&
+                            (onlinePayment ? (
                               <button
                                 className="btn btn-primary"
                                 type="button"
@@ -376,7 +379,9 @@ export default function Portal() {
                               >
                                 {payingId === invoice.id ? "جارٍ..." : "دفع إلكتروني"}
                               </button>
-                            )}
+                            ) : (
+                              <span className="muted">السداد في المدرسة</span>
+                            ))}
                         </td>
                       </tr>
                     ))}

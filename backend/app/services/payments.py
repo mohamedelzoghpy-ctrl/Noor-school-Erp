@@ -69,7 +69,10 @@ def create_checkout(
     if pay_amount <= 0 or pay_amount > remaining:
         raise ValueError("مبلغ الدفع غير صالح")
 
-    provider = (settings.payment_provider or "mock").strip().lower() or "mock"
+    if not online_payment_enabled():
+        raise ValueError("الدفع الإلكتروني غير متاح حاليًا؛ يرجى السداد في المدرسة")
+
+    provider = "mock"
     ref = f"pay_{uuid.uuid4().hex[:20]}"
     # mock: the portal completes the payment with an authenticated POST to
     # /portal/payments/{ref}/mock-complete. Real providers would return their URL here.
@@ -215,6 +218,18 @@ def confirm_payment(
         after={"invoice_id": invoice.id, "amount": str(amount), "status": "completed"},
     )
     return payment
+
+
+def online_payment_enabled() -> bool:
+    """Online checkout is on only for the development mock provider.
+
+    Production rejects the mock provider at startup, so online payment stays
+    off there until a real payment provider is integrated.
+    """
+    settings = get_settings()
+    environment = (settings.environment or "").strip().lower()
+    provider = (settings.payment_provider or "mock").strip().lower() or "mock"
+    return provider == "mock" and environment != "production"
 
 
 def verify_webhook_secret(provided: Optional[str]) -> bool:

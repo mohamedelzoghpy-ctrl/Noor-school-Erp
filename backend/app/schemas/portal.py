@@ -19,6 +19,7 @@ class PortalChild(BaseModel):
 
 class PortalMeOut(BaseModel):
     children: List[PortalChild]
+    online_payment_enabled: bool = False
 
 
 class PortalGradeRow(BaseModel):

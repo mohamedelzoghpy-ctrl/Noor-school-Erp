@@ -259,6 +259,6 @@ npm run dev
 - **البريد (SMTP):** إعدادات SMTP_* في `.env`؛ `send_email=true` في إرسال إشعار (BackgroundTasks).
 - **تصدير PDF:** زر «طباعة / PDF» في صفحة التقارير (طباعة المتصفح).
 - **CI/CD:** `.github/workflows/ci.yml` (pytest مع تغطية 80% + اختبارات PostgreSQL + lint/format/test/build للواجهة).
-- **مدفوعات إلكترونية (بوابة):** `POST /api/v1/portal/invoices/{id}/pay-online` (مزود `mock` للتطوير) + `POST /api/v1/payments/webhook`.
+- **مدفوعات إلكترونية (بوابة):** `POST /api/v1/portal/invoices/{id}/pay-online` (مزود `mock` للتطوير فقط؛ في الإنتاج يرجع 503 والواجهة تخفي زر الدفع حتى يتم دمج مزود حقيقي) + `POST /api/v1/payments/webhook` (يقبل فقط حدث نجاح واضحًا ويطابق المبلغ والعملة والمزود مع الدفع).
 - **طابور خلفي (RQ + Redis):** خدمة `worker` في docker-compose; إشعارات البريد تُضاف إلى الطابور عند توفر Redis.
 - **فهارس أداء:** ترحيل `0010_performance_indexes`.

@@ -41,6 +41,7 @@ from app.services.payments import (
     invoice_paid_total,
     invoice_total,
     lock_invoice_and_installments,
+    online_payment_enabled,
 )
 
 router = APIRouter(prefix="/portal", tags=["portal"])
@@ -124,7 +125,7 @@ def portal_me(user: User = Depends(access), db: Session = Depends(get_db)) -> Po
                 academic_year_name=year_name,
             )
         )
-    return PortalMeOut(children=children)
+    return PortalMeOut(children=children, online_payment_enabled=online_payment_enabled())
 
 
 @router.get("/students/{student_id}/grades", response_model=PortalGradesOut)
@@ -274,6 +275,11 @@ def portal_pay_online(
     user: User = Depends(access),
     db: Session = Depends(get_db),
 ) -> dict:
+    if not online_payment_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="الدفع الإلكتروني غير متاح حاليًا؛ يرجى السداد في المدرسة",
+        )
     invoice = lock_invoice_and_installments(db, user.school_id, invoice_id)
     if invoice is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="الفاتورة غير موجودة")

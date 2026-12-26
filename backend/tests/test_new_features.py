@@ -155,7 +155,20 @@ def test_payment_webhook_completes(client: TestClient) -> None:
     assert pay.status_code == 200
     ref = pay.json()["provider_ref"]
 
-    wh = client.post("/api/v1/payments/webhook", json={"provider_ref": ref})
+    valid = {"provider_ref": ref, "event": "payment.succeeded", "amount": "100.00", "currency": "EGP", "provider": "mock"}
+    # بدون مؤشر نجاح واضح: مرفوض
+    assert client.post("/api/v1/payments/webhook", json={"provider_ref": ref}).status_code == 422
+    # فشل عملية: لا يغيّر حالة الدفع
+    assert client.post("/api/v1/payments/webhook", json={**valid, "event": "payment.failed"}).status_code == 422
+    # مبلغ أو عملة أو مزود لا يطابق العملية: مرفوض
+    assert client.post("/api/v1/payments/webhook", json={**valid, "amount": "50.00"}).status_code == 422
+    assert client.post("/api/v1/payments/webhook", json={**valid, "amount": None}).status_code == 422
+    assert client.post("/api/v1/payments/webhook", json={**valid, "currency": "USD"}).status_code == 422
+    assert client.post("/api/v1/payments/webhook", json={**valid, "provider": "other"}).status_code == 422
+    paid_before = client.get(f"/api/v1/invoices/{inv['id']}", headers=headers).json()["status"]
+    assert paid_before == "issued"
+
+    wh = client.post("/api/v1/payments/webhook", json=valid)
     assert wh.status_code == 200
     assert wh.json()["status"] == "completed"
 

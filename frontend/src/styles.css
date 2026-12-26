@@ -459,6 +459,7 @@ h4 {
 }
 
 .search-picker-option:hover,
+.search-picker-option[data-active="true"],
 .search-picker-option[aria-selected="true"] {
   background: var(--primary-light);
 }

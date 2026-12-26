@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from tests.helpers import bearer, login_activated
 
 
@@ -104,6 +105,7 @@ def test_portal_me_grades_attendance_and_invoices(admin: dict, client: TestClien
     me = client.get("/api/v1/portal/me", headers=portal)
     assert me.status_code == 200, me.text
     assert [c["student_id"] for c in me.json()["children"]] == [student_id]
+    assert me.json()["online_payment_enabled"] is True
 
     grades = client.get(
         f"/api/v1/portal/students/{student_id}/grades",
@@ -187,6 +189,22 @@ def test_portal_mock_payment_completion(admin: dict, client: TestClient) -> None
     row = invoices.json()["rows"][0]
     assert row["status"] == "paid"
     assert row["paid_total"] == "100.00"
+
+
+def test_portal_online_payment_disabled_in_production(
+    admin: dict, client: TestClient, monkeypatch
+) -> None:
+    headers = admin["headers"]
+    data = _setup(client, headers)
+    portal = data["portal_headers"]
+    monkeypatch.setattr(get_settings(), "environment", "production")
+
+    pay = client.post(f"/api/v1/portal/invoices/{data['invoice']['id']}/pay-online", headers=portal)
+    assert pay.status_code == 503
+
+    me = client.get("/api/v1/portal/me", headers=portal)
+    assert me.status_code == 200
+    assert me.json()["online_payment_enabled"] is False
 
 
 def test_report_excel_pdf_and_report_card(admin: dict, client: TestClient) -> None:
