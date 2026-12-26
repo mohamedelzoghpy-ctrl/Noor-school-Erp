@@ -681,7 +681,13 @@ def test_concurrent_payment_webhooks_are_idempotent(
         return pg_client.post(
             "/api/v1/payments/webhook",
             headers={"X-Webhook-Secret": webhook_secret},
-            json={"provider_ref": ref},
+            json={
+                "provider_ref": ref,
+                "event": "payment.succeeded",
+                "amount": "500.00",
+                "currency": "EGP",
+                "provider": "mock",
+            },
         )
 
     responses = _run_concurrently([deliver] * 5)
